@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0
+ifdef CONFIG_KCSAN
+
+CFLAGS_KCSAN := -fsanitize=thread
+export CFLAGS_KCSAN
+
+endif # CONFIG_KCSAN
