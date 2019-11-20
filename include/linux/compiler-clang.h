@@ -14,7 +14,7 @@
 #define KASAN_ABI_VERSION 5
 
 #if __has_feature(address_sanitizer) || __has_feature(hwaddress_sanitizer)
-/* emulate gcc's __SANITIZE_ADDRESS__ flag */
+/* Emulate GCC's __SANITIZE_ADDRESS__ flag */
 #ifndef __SANITIZE_ADDRESS__
 #define __SANITIZE_ADDRESS__
 #endif
