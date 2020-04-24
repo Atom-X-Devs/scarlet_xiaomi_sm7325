@@ -34,7 +34,7 @@ static inline int rcuwait_active(struct rcuwait *w)
 	return !!rcu_access_pointer(w->task);
 }
 
-extern void rcuwait_wake_up(struct rcuwait *w);
+extern int rcuwait_wake_up(struct rcuwait *w);
 
 /*
  * The caller is responsible for locking around rcuwait_wait_event(),
