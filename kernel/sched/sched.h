@@ -1159,6 +1159,10 @@ struct rq {
 	int			idle_state_idx;
 #endif
 #endif
+
+#if defined(CONFIG_PREEMPT_RT) && defined(CONFIG_SMP)
+	unsigned int		nr_pinned;
+#endif
 };
 
 #ifdef CONFIG_FAIR_GROUP_SCHED
