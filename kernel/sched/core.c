@@ -2633,7 +2633,7 @@ out:
  * The caller (fork, wakeup) owns p->pi_lock, ->cpus_ptr is stable.
  */
 static inline
-int select_task_rq(struct task_struct *p, int cpu, int sd_flags, int wake_flags,
+int select_task_rq(struct task_struct *p, int cpu, int wake_flags,
 		  __attribute__((unused))int sibling_count_hint)
 {
 	bool allow_isolated = (p->flags & PF_KTHREAD);
@@ -2642,10 +2642,10 @@ int select_task_rq(struct task_struct *p, int cpu, int sd_flags, int wake_flags,
 
 	if (p->nr_cpus_allowed > 1 && !is_migration_disabled(p))
 #ifdef CONFIG_SCHED_WALT
-		cpu = p->sched_class->select_task_rq(p, cpu, sd_flags, wake_flags,
+		cpu = p->sched_class->select_task_rq(p, cpu, wake_flags,
 					     sibling_count_hint);
 #else
-		cpu = p->sched_class->select_task_rq(p, cpu, sd_flags, wake_flags);
+		cpu = p->sched_class->select_task_rq(p, cpu, wake_flags);
 #endif
 	else
 		cpu = cpumask_any(p->cpus_ptr);
@@ -3185,7 +3185,7 @@ try_to_wake_up(struct task_struct *p, unsigned int state, int wake_flags,
 		atomic_dec(&task_rq(p)->nr_iowait);
 	}
 
-	cpu = select_task_rq(p, p->wake_cpu, SD_BALANCE_WAKE, wake_flags,
+	cpu = select_task_rq(p, p->wake_cpu, wake_flags | WF_TTWU,
 			     sibling_count_hint);
 	if (task_cpu(p) != cpu) {
 		wake_flags |= WF_MIGRATED;
@@ -3642,7 +3642,7 @@ void wake_up_new_task(struct task_struct *p)
 	 */
 	p->recent_used_cpu = task_cpu(p);
 	rseq_migrate(p);
-	__set_task_cpu(p, select_task_rq(p, task_cpu(p), SD_BALANCE_FORK, 0, 1));
+	__set_task_cpu(p, select_task_rq(p, task_cpu(p), WF_FORK, 1));
 #endif
 	rq = __task_rq_lock(p, &rf);
 	update_rq_clock(rq);
@@ -4241,9 +4241,9 @@ void sched_exec(void)
 
 	raw_spin_lock_irqsave(&p->pi_lock, flags);
 #ifdef CONFIG_SCHED_WALT
-	dest_cpu = p->sched_class->select_task_rq(p, task_cpu(p), SD_BALANCE_EXEC, 0, 1);
+	dest_cpu = p->sched_class->select_task_rq(p, task_cpu(p), WF_EXEC, 1);
 #else
-	dest_cpu = p->sched_class->select_task_rq(p, task_cpu(p), SD_BALANCE_EXEC, 0);
+	dest_cpu = p->sched_class->select_task_rq(p, task_cpu(p), WF_EXEC);
 #endif
 	if (dest_cpu == smp_processor_id())
 		goto unlock;
