@@ -1304,6 +1304,7 @@ void __set_task_comm(struct task_struct *tsk, const char *buf, bool exec)
  */
 int flush_old_exec(struct linux_binprm * bprm)
 {
+	struct files_struct *displaced;
 	int retval;
 
 	/*
@@ -1313,6 +1314,13 @@ int flush_old_exec(struct linux_binprm * bprm)
 	retval = de_thread(current);
 	if (retval)
 		goto out;
+
+	/* Ensure the files table is not shared. */
+	retval = unshare_files(&displaced);
+	if (retval)
+		goto out;
+	if (displaced)
+		put_files_struct(displaced);
 
 	/*
 	 * Must be called _before_ exec_mmap() as bprm->mm is
@@ -1775,7 +1783,6 @@ static int do_execveat_common(int fd, struct filename *filename,
 	char *pathbuf = NULL;
 	struct linux_binprm bprm;
 	struct file *file;
-	struct files_struct *displaced;
 	int retval;
 
 	if (IS_ERR(filename))
@@ -1796,10 +1803,6 @@ static int do_execveat_common(int fd, struct filename *filename,
 	/* We're below the limit (still or again), so we don't want to make
 	 * further execve() calls fail. */
 	current->flags &= ~PF_NPROC_EXCEEDED;
-
-	retval = unshare_files(&displaced);
-	if (retval)
-		goto out_ret;
 
 	memset(&bprm, 0, sizeof(bprm));
 
@@ -1832,8 +1835,12 @@ static int do_execveat_common(int fd, struct filename *filename,
 		}
 		/*
 		 * Record that a name derived from an O_CLOEXEC fd will be
-		 * inaccessible after exec. Relies on having exclusive access to
-		 * current->files (due to unshare_files above).
+		 * inaccessible after exec.  This allows the code in exec to
+		 * choose to fail when the executable is not mmaped into the
+		 * interpreter and an open file descriptor is not passed to
+		 * the interpreter.  This makes for a better user experience
+		 * than having the interpreter start and then immediately fail
+		 * when it finds the executable is inaccessible.
 		 */
 		if (get_close_on_exec(fd))
 			bprm.interp_flags |= BINPRM_FLAGS_PATH_INACCESSIBLE;
@@ -1899,8 +1906,6 @@ static int do_execveat_common(int fd, struct filename *filename,
 	free_bprm(&bprm);
 	kfree(pathbuf);
 	putname(filename);
-	if (displaced)
-		put_files_struct(displaced);
 	return retval;
 
 out:
@@ -1917,8 +1922,6 @@ out_free:
 	free_bprm(&bprm);
 	kfree(pathbuf);
 
-	if (displaced)
-		reset_files_struct(displaced);
 out_ret:
 	putname(filename);
 	return retval;
