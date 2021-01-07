@@ -10100,6 +10100,14 @@ static struct rq *find_busiest_queue(struct lb_env *env,
 		if (rq->active_balance && rq->nr_running <= 2)
 			continue;
 
+		/*
+		 * Don't waste time checking whether an idle cfs_rq could be the
+		 * busiest queue. Furthermore, this can end up selecting a cfs_rq
+		 * with a high load but being idle in case of migrate_load.
+		 */
+		if (!rq->cfs.h_nr_running)
+			continue;
+
 		capacity = capacity_of(i);
 
 		/*
