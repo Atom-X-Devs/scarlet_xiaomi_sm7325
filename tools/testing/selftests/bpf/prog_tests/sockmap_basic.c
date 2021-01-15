@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 // Copyright (c) 2020 Cloudflare
+#include <netinet/tcp.h>
 
 #include "test_progs.h"
 
