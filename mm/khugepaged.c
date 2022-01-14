@@ -597,7 +597,7 @@ static int __collapse_huge_page_isolate(struct vm_area_struct *vma,
 			writable = true;
 		} else {
 			if (PageSwapCache(page) &&
-			    !reuse_swap_page(page, NULL)) {
+			    !reuse_swap_page(page)) {
 				unlock_page(page);
 				result = SCAN_SWAP_CACHE_PAGE;
 				goto out;
