@@ -771,9 +771,11 @@ static int clk_rcg2_set_duty_cycle(struct clk_hw *hw, struct clk_duty *duty)
 	/* Calculate 2d value */
 	d_val = DIV_ROUND_CLOSEST(n_val * duty_per * 2, 100);
 
-	 /* Check BIT WIDTHS OF 2d. If D is too big reduce Duty cycle. */
-	if (d_val > mask)
-		d_val = mask;
+	/*
+	 * Check bit widths of 2d. If D is too big reduce duty cycle.
+	 * Also make sure it is never zero.
+	 */
+	d_val = clamp_val(d_val, 1, mask);
 
 	if ((d_val / 2) > (n_val - m_val))
 		d_val = (n_val - m_val) * 2;
