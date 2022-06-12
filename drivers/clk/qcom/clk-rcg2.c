@@ -750,7 +750,7 @@ static int clk_rcg2_set_duty_cycle(struct clk_hw *hw, struct clk_duty *duty)
 {
 	struct clk_rcg2 *rcg = to_clk_rcg2(hw);
 	int ret;
-	u32 notn_m_val, n_val, m_val, d_val, not2d_val, mask;
+	u32 notn_m_val, n_val, m_val, d_val, not2d_val, mask, cfg;
 	u32 duty_per = (duty->num * 100) / duty->den;
 
 	if (!rcg->mnd_width)
@@ -760,6 +760,11 @@ static int clk_rcg2_set_duty_cycle(struct clk_hw *hw, struct clk_duty *duty)
 
 	regmap_read(rcg->clkr.regmap, RCG_N_OFFSET(rcg), &notn_m_val);
 	regmap_read(rcg->clkr.regmap, RCG_M_OFFSET(rcg), &m_val);
+	regmap_read(rcg->clkr.regmap, RCG_CFG_OFFSET(rcg), &cfg);
+
+	/* Duty-cycle cannot be modified if MND divider is in bypass mode. */
+	if (!(cfg & CFG_MODE_MASK))
+		return -EINVAL;
 
 	n_val = (~(notn_m_val) + m_val) & mask;
 
