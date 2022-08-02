@@ -949,7 +949,7 @@ static void qcom_glink_handle_intent_req(struct qcom_glink *glink,
 	channel = qcom_glink_channel_ref_get(glink, true, cid);
 
 	if (!channel) {
-		pr_err("%s channel not found for cid %d\n", __func__, cid);
+		pr_err("%s channel not found for cid %u\n", __func__, cid);
 		return;
 	}
 
