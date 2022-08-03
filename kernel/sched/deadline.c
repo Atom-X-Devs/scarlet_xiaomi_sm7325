@@ -2800,6 +2800,8 @@ int dl_task_can_attach(struct task_struct *p, const struct cpumask *cs_cpus_allo
 	unsigned long flags;
 
 	dest_cpu = cpumask_any_and(cpu_active_mask, cs_cpus_allowed);
+	if (unlikely(dest_cpu >= nr_cpu_ids))
+		return -EINVAL;
 
 	rcu_read_lock_sched();
 	dl_b = dl_bw_of(dest_cpu);
