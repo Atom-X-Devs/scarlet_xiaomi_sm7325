@@ -50,6 +50,41 @@ extern unsigned long find_first_and_and_bit(const unsigned long *addr1,
 					    const unsigned long *addr2,
 					    const unsigned long *addr3,
 					    unsigned long size);
+extern unsigned long _find_next_andnot_bit(const unsigned long *addr1,
+					   const unsigned long *addr2,
+					   unsigned long nbits,
+					   unsigned long start);
+
+#ifndef find_next_andnot_bit
+/**
+ * find_next_andnot_bit - find the next set bit in *addr1 excluding all the bits
+ *                        in *addr2
+ * @addr1: The first address to base the search on
+ * @addr2: The second address to base the search on
+ * @size: The bitmap size in bits
+ * @offset: The bitnumber to start searching at
+ *
+ * Returns the bit number for the next set bit
+ * If no bits are set, returns @size.
+ */
+static inline
+unsigned long find_next_andnot_bit(const unsigned long *addr1,
+		const unsigned long *addr2, unsigned long size,
+		unsigned long offset)
+{
+	if (small_const_nbits(size)) {
+		unsigned long val;
+
+		if (unlikely(offset >= size))
+			return size;
+
+		val = *addr1 & ~*addr2 & GENMASK(size - 1, offset);
+		return val ? __ffs(val) : size;
+	}
+
+	return _find_next_andnot_bit(addr1, addr2, size, offset);
+}
+#endif
 
 #ifdef CONFIG_GENERIC_FIND_FIRST_BIT
 

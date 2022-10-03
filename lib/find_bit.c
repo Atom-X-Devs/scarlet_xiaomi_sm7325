@@ -169,6 +169,33 @@ unsigned long find_first_zero_bit(const unsigned long *addr, unsigned long size)
 	return size;
 }
 EXPORT_SYMBOL(find_first_zero_bit);
+
+#ifndef find_next_andnot_bit
+unsigned long _find_next_andnot_bit(const unsigned long *addr1,
+				    const unsigned long *addr2,
+				    unsigned long nbits, unsigned long start)
+{
+	unsigned long mask, idx, tmp;
+
+	if (unlikely(start >= nbits))
+		return nbits;
+
+	mask = BITMAP_FIRST_WORD_MASK(start);
+	idx = start / BITS_PER_LONG;
+
+	for (tmp = (addr1[idx] & ~addr2[idx]) & mask;
+	     !tmp;
+	     tmp = addr1[idx] & ~addr2[idx]) {
+		if ((idx + 1) * BITS_PER_LONG >= nbits)
+			return nbits;
+		idx++;
+	}
+
+	return min(idx * BITS_PER_LONG + __ffs(tmp), nbits);
+}
+EXPORT_SYMBOL(_find_next_andnot_bit);
+#endif
+
 #endif
 
 #ifndef find_last_bit
