@@ -86,6 +86,11 @@ unsigned long find_next_andnot_bit(const unsigned long *addr1,
 }
 #endif
 
+#define for_each_andnot_bit(bit, addr1, addr2, size) \
+	for ((bit) = 0;									\
+	     (bit) = find_next_andnot_bit((addr1), (addr2), (size), (bit)), (bit) < (size);\
+	     (bit)++)
+
 #ifdef CONFIG_GENERIC_FIND_FIRST_BIT
 
 /**
