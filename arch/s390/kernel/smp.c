@@ -852,7 +852,7 @@ static void smp_init_secondary(void)
 	set_cpu_flag(CIF_ASCE_PRIMARY);
 	set_cpu_flag(CIF_ASCE_SECONDARY);
 	cpu_init();
-	rcu_cpu_starting(cpu);
+	rcutree_report_cpu_starting(cpu);
 	preempt_disable();
 	init_cpu_timer();
 	vtime_init();
