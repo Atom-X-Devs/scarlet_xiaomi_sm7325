@@ -275,8 +275,8 @@ static irqreturn_t ak4118_irq_handler(int irq, void *data)
 
 	for (i = 0; i < ARRAY_SIZE(ak4118_iec958_controls); i++) {
 		kctl_new = &ak4118_iec958_controls[i];
-		kctl = snd_soc_card_get_kcontrol(component->card,
-						 kctl_new->name);
+		kctl = snd_soc_card_get_kcontrol_locked(component->card,
+							kctl_new->name);
 		if (!kctl)
 			continue;
 		id = &kctl->id;
