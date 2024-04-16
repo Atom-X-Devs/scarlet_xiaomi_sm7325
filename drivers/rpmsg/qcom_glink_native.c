@@ -192,6 +192,9 @@ enum {
  * @riids:	idr of all remote intents
  * @intent_work: worker responsible for transmitting rx_done packets
  * @done_intents: list of intents that needs to be announced rx_done
+ * @rx_task:	per-channel task handling received data callbacks
+ * @rx_queue:	list of received complete intents awaiting callback
+ * @rx_wq:	waitqueue for @rx_task
  * @buf:	receive buffer, for gathering fragments
  * @buf_offset:	write offset in @buf
  * @buf_size:	size of current @buf
@@ -225,6 +228,10 @@ struct glink_channel {
 	struct idr riids;
 	struct kthread_work intent_work;
 	struct list_head done_intents;
+
+	struct task_struct *rx_task;
+	struct list_head rx_queue;
+	wait_queue_head_t rx_wq;
 
 	struct glink_core_rx_intent *buf;
 	int buf_offset;
@@ -304,6 +311,9 @@ static struct glink_channel *qcom_glink_alloc_channel(struct qcom_glink *glink,
 
 	INIT_LIST_HEAD(&channel->done_intents);
 	kthread_init_work(&channel->intent_work, qcom_glink_rx_done_work);
+
+	INIT_LIST_HEAD(&channel->rx_queue);
+	init_waitqueue_head(&channel->rx_wq);
 
 	idr_init(&channel->liids);
 	idr_init(&channel->riids);
@@ -1006,6 +1016,52 @@ static int qcom_glink_rx_defer(struct qcom_glink *glink, size_t extra)
 	return 0;
 }
 
+static int qcom_glink_rx_thread(void *data)
+{
+	struct glink_core_rx_intent *intent;
+	struct glink_channel *channel = data;
+	struct qcom_glink *glink = channel->glink;
+	unsigned long flags;
+	int ret;
+
+	for (;;) {
+		wait_event(channel->rx_wq, !list_empty(&channel->rx_queue) ||
+			   kthread_should_stop());
+		if (kthread_should_stop())
+			break;
+
+		spin_lock_irqsave(&channel->recv_lock, flags);
+		if (list_empty(&channel->rx_queue)) {
+			spin_unlock_irqrestore(&channel->recv_lock, flags);
+			continue;
+		}
+		intent = list_first_entry(&channel->rx_queue,
+					  struct glink_core_rx_intent, node);
+		list_del(&intent->node);
+		spin_unlock_irqrestore(&channel->recv_lock, flags);
+
+		if (channel->ept.cb) {
+			ret = channel->ept.cb(channel->ept.rpdev,
+					intent->data,
+					intent->offset,
+					channel->ept.priv,
+					RPMSG_ADDR_ANY);
+
+			if (ret < 0 && ret != -ENODEV) {
+				CH_ERR(channel,
+					"callback error ret = %d\n", ret);
+			}
+		} else {
+			CH_ERR(channel, "callback not present\n");
+		}
+
+		intent->offset = 0;
+		qcom_glink_rx_done(glink, channel, intent);
+	}
+
+	return 0;
+}
+
 static int qcom_glink_rx_data(struct qcom_glink *glink, size_t avail)
 {
 	struct glink_core_rx_intent *intent;
@@ -1102,27 +1158,11 @@ static int qcom_glink_rx_data(struct qcom_glink *glink, size_t avail)
 	/* Handle message when no fragments remain to be received */
 	if (!left_size) {
 		spin_lock_irqsave(&channel->recv_lock, flags);
-		if (channel->ept.cb) {
-			ret = channel->ept.cb(channel->ept.rpdev,
-					intent->data,
-					intent->offset,
-					channel->ept.priv,
-					RPMSG_ADDR_ANY);
-
-			if (ret < 0 && ret != -ENODEV) {
-				CH_ERR(channel,
-					"callback error ret = %d\n", ret);
-				ret = 0;
-			}
-		} else {
-			CH_ERR(channel, "callback not present\n");
-		}
+		list_add_tail(&intent->node, &channel->rx_queue);
 		spin_unlock_irqrestore(&channel->recv_lock, flags);
 
-		intent->offset = 0;
+		wake_up(&channel->rx_wq);
 		channel->buf = NULL;
-
-		qcom_glink_rx_done(glink, channel, intent);
 	}
 
 advance_rx:
@@ -1574,6 +1614,12 @@ static int qcom_glink_announce_create(struct rpmsg_device *rpdev)
 			qcom_glink_advertise_intent(glink, channel, intent);
 		}
 	}
+
+	channel->rx_task = kthread_run(qcom_glink_rx_thread, channel,
+				       "glink-%s", channel->name);
+	if (IS_ERR(channel->rx_task))
+		return PTR_ERR(channel->rx_task);
+
 	CH_INFO(channel, "Exit\n");
 	return 0;
 }
@@ -1591,6 +1637,9 @@ static void qcom_glink_destroy_ept(struct rpmsg_endpoint *ept)
 	}
 	channel->ept.cb = NULL;
 	spin_unlock_irqrestore(&channel->recv_lock, flags);
+
+	if (channel->rx_task)
+		kthread_stop(channel->rx_task);
 
 	qcom_glink_send_close_req(glink, channel);
 }
