@@ -1805,12 +1805,6 @@ static int battery_psy_get_prop(struct power_supply *psy,
 		pval->intval = DIV_ROUND_CLOSEST((int)pst->prop[prop_id], 10);
 #endif
 		break;
-	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
-		pval->intval = bcdev->curr_thermal_level;
-		break;
-	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX:
-		pval->intval = bcdev->num_thermal_levels;
-		break;
 #ifdef CONFIG_BQ_FUEL_GAUGE
 	case POWER_SUPPLY_PROP_TIME_TO_FULL_AVG:
 		pval->intval = (pst->prop[prop_id] * 60) >= 65535 ?
@@ -1840,8 +1834,6 @@ static int battery_psy_set_prop(struct power_supply *psy,
 #endif
 
 	switch (prop) {
-	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
-		return battery_psy_set_charge_current(bcdev, pval->intval);
 #ifdef CONFIG_MACH_XIAOMI
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
 		prop_id = get_property_id(pst, prop);
@@ -1858,7 +1850,6 @@ static int battery_psy_prop_is_writeable(struct power_supply *psy,
 		enum power_supply_property prop)
 {
 	switch (prop) {
-	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
 #ifdef CONFIG_MACH_XIAOMI
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
 #endif
