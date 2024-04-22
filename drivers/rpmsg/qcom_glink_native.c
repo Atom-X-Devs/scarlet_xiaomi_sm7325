@@ -342,6 +342,13 @@ static void qcom_glink_channel_release(struct kref *ref)
 	kthread_cancel_work_sync(&channel->intent_work);
 
 	spin_lock_irqsave(&channel->intent_lock, flags);
+	/* Remove queued intents from the IDR before freeing them */
+	list_for_each_entry_safe(intent, tmp, &channel->rx_queue, node) {
+		idr_remove(&channel->liids, intent->id);
+		kfree(intent->data);
+		kfree(intent);
+	}
+
 	/* Free all non-reuse intents pending rx_done work */
 	list_for_each_entry_safe(intent, tmp, &channel->done_intents, node) {
 		if (!intent->reuse) {
@@ -952,7 +959,6 @@ static void qcom_glink_handle_intent_req(struct qcom_glink *glink,
 	struct glink_core_rx_intent *intent = NULL;
 	struct glink_core_rx_intent *tmp;
 	struct glink_channel *channel;
-	struct rpmsg_endpoint *ept;
 	unsigned long flags;
 	int iid;
 
@@ -977,7 +983,6 @@ static void qcom_glink_handle_intent_req(struct qcom_glink *glink,
 		return;
 	}
 
-	ept = &channel->ept;
 	intent = qcom_glink_alloc_intent(glink, channel, size, false);
 	if (intent && channel->channel_ready)
 		qcom_glink_advertise_intent(glink, channel, intent);
