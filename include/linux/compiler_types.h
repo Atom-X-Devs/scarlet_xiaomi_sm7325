@@ -189,9 +189,16 @@ struct ftrace_likely_data {
 #define __no_kcsan __no_sanitize_thread
 #ifdef __SANITIZE_THREAD__
 # define __no_kcsan_or_inline __no_kcsan notrace __maybe_unused
+/*
+ * Type qualifier to mark variables where all data-racy accesses should be
+ * ignored by KCSAN. Note, the implementation simply marks these variables as
+ * volatile, since KCSAN will treat such accesses as "marked".
+ */
+# define __data_racy volatile
 # define __no_sanitize_or_inline __no_kcsan_or_inline
 #else
 # define __no_kcsan_or_inline __always_inline
+# define __data_racy
 #endif
 
 #ifndef __no_sanitize_or_inline
