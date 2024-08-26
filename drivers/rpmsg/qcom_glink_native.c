@@ -342,14 +342,18 @@ static void qcom_glink_channel_release(struct kref *ref)
 	/* cancel pending rx_done work */
 	kthread_cancel_work_sync(&channel->intent_work);
 
-	spin_lock_irqsave(&channel->intent_lock, flags);
+	spin_lock_irqsave(&channel->recv_lock, flags);
 	/* Remove queued intents from the IDR before freeing them */
 	list_for_each_entry_safe(intent, tmp, &channel->rx_queue, node) {
+		spin_lock(&channel->intent_lock);
 		idr_remove(&channel->liids, intent->id);
+		spin_unlock(&channel->intent_lock);
 		kfree(intent->data);
 		kfree(intent);
 	}
+	spin_unlock_irqrestore(&channel->recv_lock, flags);
 
+	spin_lock_irqsave(&channel->intent_lock, flags);
 	/* Free all non-reuse intents pending rx_done work */
 	list_for_each_entry_safe(intent, tmp, &channel->done_intents, node) {
 		if (!intent->reuse) {
