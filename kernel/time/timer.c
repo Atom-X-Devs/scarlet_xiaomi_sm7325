@@ -592,7 +592,7 @@ static void enqueue_timer(struct timer_base *base, struct timer_list *timer,
 		 * Set the next expiry time and kick the CPU so it
 		 * can reevaluate the wheel:
 		 */
-		base->next_expiry = bucket_expiry;
+		WRITE_ONCE(base->next_expiry, bucket_expiry);
 		base->timers_pending = true;
 		base->next_expiry_recalc = false;
 		trigger_dyntick_cpu(base, timer);
@@ -1630,7 +1630,7 @@ static void next_expiry_recalc(struct timer_base *base)
 		clk += adj;
 	}
 
-	base->next_expiry = next;
+	WRITE_ONCE(base->next_expiry, next);
 	base->next_expiry_recalc = false;
 	base->timers_pending = !(next == base->clk + NEXT_TIMER_MAX_DELTA);
 }
@@ -1714,7 +1714,7 @@ u64 get_next_timer_interrupt(unsigned long basej, u64 basem)
 		 * next_expiry value will be reached even if there is no timer
 		 * pending.
 		 */
-		base->next_expiry = nextevt;
+		WRITE_ONCE(base->next_expiry, nextevt);
 	}
 
 	/*
@@ -1812,13 +1812,45 @@ static void run_local_timers(void)
 	struct timer_base *base = this_cpu_ptr(&timer_bases[BASE_STD]);
 
 	hrtimer_run_queues();
-	/* Raise the softirq only if required. */
-	if (time_before(jiffies, base->next_expiry)) {
+	/*
+	 * Raise the softirq only if required.
+	 *
+	 * timer_base::next_expiry can be written by a remote CPU while
+	 * holding the lock. If this write happens at the same time than
+	 * the lockless local read, sanity checker could complain about
+	 * data corruption.
+	 *
+	 * There are two possible situations where
+	 * timer_base::next_expiry is written by a remote CPU:
+	 *
+	 * 1. Remote CPU expires global timers of this CPU and updates
+	 * timer_base::next_expiry of BASE_GLOBAL afterwards in
+	 * next_timer_interrupt() or timer_recalc_next_expiry(). The
+	 * worst outcome is a superfluous raise of the timer softirq
+	 * when the not yet updated value is read.
+	 *
+	 * 2. A new first pinned timer is enqueued by a remote CPU
+	 * and therefore timer_base::next_expiry of BASE_LOCAL is
+	 * updated. When this update is missed, this isn't a
+	 * problem, as an IPI is executed nevertheless when the CPU
+	 * was idle before. When the CPU wasn't idle but the update
+	 * is missed, then the timer would expire one jiffie late -
+	 * bad luck.
+	 *
+	 * Those unlikely corner cases where the worst outcome is only a
+	 * one jiffie delay or a superfluous raise of the softirq are
+	 * not that expensive as doing the check always while holding
+	 * the lock.
+	 *
+	 * Possible remote writers are using WRITE_ONCE(). Local reader
+	 * uses therefore READ_ONCE().
+	 */
+	if (time_before(jiffies, READ_ONCE(base->next_expiry))) {
 		if (!IS_ENABLED(CONFIG_NO_HZ_COMMON))
 			return;
 		/* CPU is awake, so check the deferrable base. */
 		base++;
-		if (time_before(jiffies, base->next_expiry))
+		if (time_before(jiffies, READ_ONCE(base->next_expiry)))
 			return;
 	}
 	raise_softirq(TIMER_SOFTIRQ);
@@ -2000,7 +2032,7 @@ int timers_prepare_cpu(unsigned int cpu)
 	for (b = 0; b < NR_BASES; b++) {
 		base = per_cpu_ptr(&timer_bases[b], cpu);
 		base->clk = jiffies;
-		base->next_expiry = base->clk + NEXT_TIMER_MAX_DELTA;
+		WRITE_ONCE(base->next_expiry, base->clk + NEXT_TIMER_MAX_DELTA);
 		base->next_expiry_recalc = false;
 		base->timers_pending = false;
 		WRITE_ONCE(base->is_idle, false);
@@ -2056,7 +2088,7 @@ static void __init init_timer_cpu(int cpu)
 		base->cpu = cpu;
 		raw_spin_lock_init(&base->lock);
 		base->clk = jiffies;
-		base->next_expiry = base->clk + NEXT_TIMER_MAX_DELTA;
+		WRITE_ONCE(base->next_expiry, base->clk + NEXT_TIMER_MAX_DELTA);
 		timer_base_init_expiry_lock(base);
 	}
 }
