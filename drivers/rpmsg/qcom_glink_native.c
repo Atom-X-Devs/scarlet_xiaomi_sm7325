@@ -1632,7 +1632,7 @@ static int qcom_glink_request_intent(struct qcom_glink *glink,
 		CH_INFO(channel, "ssr detected\n");
 		ret = -ECONNRESET;
 	} else {
-		ret = channel->intent_req_result ? 0 : -ECANCELED;
+		ret = channel->intent_req_result ? 0 : -EAGAIN;
 	}
 
 unlock:
@@ -1701,7 +1701,7 @@ static int __qcom_glink_send(struct glink_channel *channel,
 				CH_INFO(channel, "ssr detected\n");
 				ret = -ECONNRESET;
 			} else {
-				ret = channel->intent_req_result ? 0 : -ECANCELED;
+				ret = channel->intent_req_result ? 0 : -EAGAIN;
 			}
 
 			if (ret < 0)
