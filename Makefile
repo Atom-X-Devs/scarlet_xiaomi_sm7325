@@ -803,6 +803,9 @@ KBUILD_CFLAGS	+= $(call cc-option,-fno-allow-store-data-races)
 endif
 
 include scripts/Makefile.kcov
+ifdef CONFIG_AUTOFDO_CLANG
+include scripts/Makefile.autofdo
+endif
 include scripts/Makefile.gcc-plugins
 
 ifdef CONFIG_READABLE_ASM
