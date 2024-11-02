@@ -595,6 +595,11 @@ defined(CONFIG_AUTOFDO_CLANG)
 		*(.noinstr.text)					\
 		__noinstr_text_end = .;
 
+#define TEXT_SPLIT							\
+		__split_text_start = .;					\
+		*(.text.split .text.split.[0-9a-zA-Z_]*)		\
+		__split_text_end = .;
+
 /*
  * .text section. Map to function alignment to avoid address changes
  * during second ld run in second ld pass when generating System.map
@@ -607,6 +612,7 @@ defined(CONFIG_AUTOFDO_CLANG)
 		ALIGN_FUNCTION();					\
 		*(.text.asan.* .text.tsan.*)				\
 		*(.text.unknown .text.unknown.*)			\
+		TEXT_SPLIT						\
 		*(.text.unlikely .text.unlikely.*)			\
 		. = ALIGN(PAGE_SIZE);					\
 		*(.text.hot .text.hot.*)				\
