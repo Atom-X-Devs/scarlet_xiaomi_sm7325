@@ -4103,6 +4103,11 @@
 				qcom,intents = <0x800 5
 						0xc00 3>;
 			};
+
+			qcom,fastrpc {
+				qcom,glink-channels = "fastrpcglink-apps-dsp";
+				qcom,ch-sched-rt;
+			};
 		};
 
 		glink_cdsp: cdsp {
@@ -4142,6 +4147,11 @@
 					qcom,qos-latency-us = <70>;
 					qcom,qos-maxhold-ms = <20>;
 				};
+			};
+
+			qcom,fastrpc {
+				qcom,glink-channels = "fastrpcglink-apps-dsp";
+				qcom,ch-sched-rt;
 			};
 		};
 
