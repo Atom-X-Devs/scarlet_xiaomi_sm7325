@@ -1944,6 +1944,12 @@ static void qcom_glink_rx_close(struct qcom_glink *glink, unsigned int rcid)
 		return;
 	CH_INFO(channel, "\n");
 
+	WRITE_ONCE(channel->intent_req_result, false);
+	atomic_inc(&channel->intent_req_acked);
+	wake_up(&channel->intent_req_ack);
+	atomic_inc(&channel->intent_req_completed);
+	wake_up(&channel->intent_req_comp);
+
 	/* cancel pending rx_done work */
 	kthread_cancel_work_sync(&channel->intent_work);
 
