@@ -2386,8 +2386,8 @@ static int is_next_segment_free(struct f2fs_sb_info *sbi, int type)
  * Find a new segment from the free segments bitmap to right order
  * This function should be returned with success, otherwise BUG
  */
-static void get_new_segment(struct f2fs_sb_info *sbi,
-			unsigned int *newseg, bool new_sec, int dir)
+static int get_new_segment(struct f2fs_sb_info *sbi,
+			unsigned int *newseg, bool new_sec, int dir, bool pinning)
 {
 	struct free_segmap_info *free_i = FREE_I(sbi);
 	unsigned int segno, secno, zoneno;
@@ -2398,6 +2398,7 @@ static void get_new_segment(struct f2fs_sb_info *sbi,
 	bool init = true;
 	int go_left = 0;
 	int i;
+	int ret = 0;
 
 	spin_lock(&free_i->segmap_lock);
 
@@ -2413,7 +2414,11 @@ find_other_zone:
 		if (dir == ALLOC_RIGHT) {
 			secno = find_next_zero_bit(free_i->free_secmap,
 							MAIN_SECS(sbi), 0);
-			f2fs_bug_on(sbi, secno >= MAIN_SECS(sbi));
+			if (secno >= MAIN_SECS(sbi)) {
+				ret = -ENOSPC;
+				f2fs_bug_on(sbi, !pinning);
+				goto out_unlock;
+			}
 		} else {
 			go_left = 1;
 			left_start = hint - 1;
@@ -2429,7 +2434,11 @@ find_other_zone:
 		}
 		left_start = find_next_zero_bit(free_i->free_secmap,
 							MAIN_SECS(sbi), 0);
-		f2fs_bug_on(sbi, left_start >= MAIN_SECS(sbi));
+		if (left_start >= MAIN_SECS(sbi)) {
+			ret = -ENOSPC;
+			f2fs_bug_on(sbi, !pinning);
+			goto out_unlock;
+		}
 		break;
 	}
 	secno = left_start;
@@ -2470,7 +2479,9 @@ got_it:
 	f2fs_bug_on(sbi, test_bit(segno, free_i->free_segmap));
 	__set_inuse(sbi, segno);
 	*newseg = segno;
+out_unlock:
 	spin_unlock(&free_i->segmap_lock);
+	return ret;
 }
 
 static void reset_curseg(struct f2fs_sb_info *sbi, int type, int modified)
@@ -2519,13 +2530,16 @@ static unsigned int __get_next_segno(struct f2fs_sb_info *sbi, int type)
  * Allocate a current working segment.
  * This function always allocates a free segment in LFS manner.
  */
-static void new_curseg(struct f2fs_sb_info *sbi, int type, bool new_sec)
+static int new_curseg(struct f2fs_sb_info *sbi, int type, bool new_sec,
+			bool pinning)
 {
 	struct curseg_info *curseg = CURSEG_I(sbi, type);
 	unsigned int segno = curseg->segno;
 	int dir = ALLOC_LEFT;
+	int ret;
 
-	write_sum_page(sbi, curseg->sum_blk,
+	if (segno != NULL_SEGNO)
+		write_sum_page(sbi, curseg->sum_blk,
 				GET_SUM_BLOCK(sbi, segno));
 	if (type == CURSEG_WARM_DATA || type == CURSEG_COLD_DATA)
 		dir = ALLOC_RIGHT;
@@ -2534,10 +2548,17 @@ static void new_curseg(struct f2fs_sb_info *sbi, int type, bool new_sec)
 		dir = ALLOC_RIGHT;
 
 	segno = __get_next_segno(sbi, type);
-	get_new_segment(sbi, &segno, new_sec, dir);
+	ret = get_new_segment(sbi, &segno, new_sec, dir, pinning);
+	if (ret) {
+		curseg->segno = NULL_SEGNO;
+		curseg->next_segno = NULL_SEGNO;
+		return ret;
+	}
+
 	curseg->next_segno = segno;
 	reset_curseg(sbi, type, 1);
 	curseg->alloc_type = LFS;
+	return 0;
 }
 
 static void __next_free_blkoff(struct f2fs_sb_info *sbi,
@@ -2665,25 +2686,29 @@ static int get_ssr_segment(struct f2fs_sb_info *sbi, int type)
  * flush out current segment and replace it with new segment
  * This function should be returned with success, otherwise BUG
  */
-static void allocate_segment_by_default(struct f2fs_sb_info *sbi,
-						int type, bool force)
+static int allocate_segment_by_default(struct f2fs_sb_info *sbi,
+						int type, bool force, bool pinning)
 {
 	struct curseg_info *curseg = CURSEG_I(sbi, type);
+	int ret = 0;
 
 	if (force)
-		new_curseg(sbi, type, true);
+		ret = new_curseg(sbi, type, true, pinning);
 	else if (!is_set_ckpt_flags(sbi, CP_CRC_RECOVERY_FLAG) &&
 					type == CURSEG_WARM_NODE)
-		new_curseg(sbi, type, false);
+		ret = new_curseg(sbi, type, false, pinning);
 	else if (curseg->alloc_type == LFS && is_next_segment_free(sbi, type) &&
 			likely(!is_sbi_flag_set(sbi, SBI_CP_DISABLED)))
-		new_curseg(sbi, type, false);
-	else if (f2fs_need_SSR(sbi) && get_ssr_segment(sbi, type))
+		ret = new_curseg(sbi, type, false, pinning);
+	else if (curseg->segno != NULL_SEGNO && f2fs_need_SSR(sbi) &&
+			get_ssr_segment(sbi, type))
 		change_curseg(sbi, type);
 	else
-		new_curseg(sbi, type, false);
+		ret = new_curseg(sbi, type, false, pinning);
 
-	stat_inc_seg_type(sbi, curseg);
+	if (!ret)
+		stat_inc_seg_type(sbi, curseg);
+	return ret;
 }
 
 void allocate_segment_for_resize(struct f2fs_sb_info *sbi, int type,
@@ -2703,7 +2728,7 @@ void allocate_segment_for_resize(struct f2fs_sb_info *sbi, int type,
 	if (f2fs_need_SSR(sbi) && get_ssr_segment(sbi, type))
 		change_curseg(sbi, type);
 	else
-		new_curseg(sbi, type, true);
+		new_curseg(sbi, type, true, false);
 
 	stat_inc_seg_type(sbi, curseg);
 
@@ -2719,11 +2744,11 @@ unlock:
 	up_read(&SM_I(sbi)->curseg_lock);
 }
 
-void f2fs_allocate_new_segments(struct f2fs_sb_info *sbi, int type)
+int f2fs_allocate_new_segments(struct f2fs_sb_info *sbi, int type, bool pinning)
 {
 	struct curseg_info *curseg;
 	unsigned int old_segno;
-	int i;
+	int i, err = 0;
 
 	down_read(&SM_I(sbi)->curseg_lock);
 	down_write(&SIT_I(sbi)->sentry_lock);
@@ -2737,13 +2762,17 @@ void f2fs_allocate_new_segments(struct f2fs_sb_info *sbi, int type)
 				get_valid_blocks(sbi, curseg->segno, false) ||
 				get_ckpt_valid_blocks(sbi, curseg->segno)) {
 			old_segno = curseg->segno;
-			SIT_I(sbi)->s_ops->allocate_segment(sbi, i, true);
+			err = SIT_I(sbi)->s_ops->allocate_segment(sbi, i,
+									 true, pinning);
+			if (err)
+				break;
 			locate_dirty_segment(sbi, old_segno);
 		}
 	}
 
 	up_write(&SIT_I(sbi)->sentry_lock);
 	up_read(&SM_I(sbi)->curseg_lock);
+	return err;
 }
 
 static const struct segment_allocation default_salloc_ops = {
@@ -3100,7 +3129,7 @@ static int __get_segment_type(struct f2fs_io_info *fio)
 	return type;
 }
 
-void f2fs_allocate_data_block(struct f2fs_sb_info *sbi, struct page *page,
+int f2fs_allocate_data_block(struct f2fs_sb_info *sbi, struct page *page,
 		block_t old_blkaddr, block_t *new_blkaddr,
 		struct f2fs_summary *sum, int type,
 		struct f2fs_io_info *fio, bool add_list)
@@ -3108,6 +3137,8 @@ void f2fs_allocate_data_block(struct f2fs_sb_info *sbi, struct page *page,
 	struct sit_info *sit_i = SIT_I(sbi);
 	struct curseg_info *curseg = CURSEG_I(sbi, type);
 	bool put_pin_sem = false;
+	bool pinning = (type == CURSEG_COLD_DATA_PINNED);
+	int err = 0;
 
 	if (type == CURSEG_COLD_DATA) {
 		/* GC during CURSEG_COLD_DATA_PINNED allocation */
@@ -3134,6 +3165,11 @@ void f2fs_allocate_data_block(struct f2fs_sb_info *sbi, struct page *page,
 	mutex_lock(&curseg->curseg_mutex);
 	down_write(&sit_i->sentry_lock);
 
+	if (curseg->segno == NULL_SEGNO) {
+		err = -ENOSPC;
+		goto out_err;
+	}
+
 	*new_blkaddr = NEXT_FREE_BLKADDR(sbi, curseg);
 
 	f2fs_wait_discard_bio(sbi, *new_blkaddr);
@@ -3156,8 +3192,11 @@ void f2fs_allocate_data_block(struct f2fs_sb_info *sbi, struct page *page,
 	update_sit_entry(sbi, *new_blkaddr, 1);
 	update_sit_entry(sbi, old_blkaddr, -1);
 
-	if (!__has_curseg_space(sbi, type))
-		sit_i->s_ops->allocate_segment(sbi, type, false);
+	if (!__has_curseg_space(sbi, type)) {
+		err = sit_i->s_ops->allocate_segment(sbi, type, false, pinning);
+		if (err)
+			goto out_err;
+	}
 
 	/*
 	 * segment dirty status should be updated after segment allocation,
@@ -3198,6 +3237,21 @@ void f2fs_allocate_data_block(struct f2fs_sb_info *sbi, struct page *page,
 
 	if (put_pin_sem)
 		up_read(&sbi->pin_sem);
+
+	return 0;
+
+out_err:
+	up_write(&sit_i->sentry_lock);
+	mutex_unlock(&curseg->curseg_mutex);
+	up_read(&SM_I(sbi)->curseg_lock);
+
+	if (IS_DATASEG(type))
+		up_write(&sbi->node_write);
+
+	if (put_pin_sem)
+		up_read(&sbi->pin_sem);
+
+	return err;
 }
 
 static void update_device_state(struct f2fs_io_info *fio)
@@ -3225,12 +3279,24 @@ static void do_write_page(struct f2fs_summary *sum, struct f2fs_io_info *fio)
 {
 	int type = __get_segment_type(fio);
 	bool keep_order = (f2fs_lfs_mode(fio->sbi) && type == CURSEG_COLD_DATA);
+	int err;
 
 	if (keep_order)
 		down_read(&fio->sbi->io_order_lock);
 reallocate:
-	f2fs_allocate_data_block(fio->sbi, fio->page, fio->old_blkaddr,
+	err = f2fs_allocate_data_block(fio->sbi, fio->page, fio->old_blkaddr,
 			&fio->new_blkaddr, sum, type, fio, true);
+	if (unlikely(err)) {
+		f2fs_err(fio->sbi,
+			"Failed to allocate data block, ino:%u, index:%lu, type:%d, old_blkaddr:0x%x, new_blkaddr:0x%x, err:%d",
+			fio->ino, fio->page->index, type, fio->old_blkaddr,
+			fio->new_blkaddr, err);
+		end_page_writeback(fio->page);
+		f2fs_bug_on(fio->sbi,
+			!is_set_ckpt_flags(fio->sbi, CP_ERROR_FLAG));
+		goto out;
+	}
+
 	if (GET_SEGNO(fio->sbi, fio->old_blkaddr) != NULL_SEGNO)
 		invalidate_mapping_pages(META_MAPPING(fio->sbi),
 					fio->old_blkaddr, fio->old_blkaddr);
@@ -3243,7 +3309,7 @@ reallocate:
 	}
 
 	update_device_state(fio);
-
+out:
 	if (keep_order)
 		up_read(&fio->sbi->io_order_lock);
 }
@@ -4565,7 +4631,7 @@ static int fix_curseg_write_pointer(struct f2fs_sb_info *sbi, int type)
 
 	f2fs_notice(sbi, "Assign new section to curseg[%d]: "
 		    "curseg[0x%x,0x%x]", type, cs->segno, cs->next_blkoff);
-	allocate_segment_by_default(sbi, type, true);
+	allocate_segment_by_default(sbi, type, true, false);
 
 	/* check consistency of the zone curseg pointed to */
 	if (check_zone_write_pointer(sbi, zbd, &zone))

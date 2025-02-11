@@ -1688,8 +1688,11 @@ static int expand_inode_data(struct inode *inode, loff_t offset,
 
 		map.m_len = sbi->blocks_per_seg;
 next_alloc:
+		down_write(&sbi->pin_sem);
+
 		if (unlikely(is_sbi_flag_set(sbi, SBI_CP_DISABLED)) &&
 		    has_not_enough_free_secs(sbi, 0, 0)) {
+			up_write(&sbi->pin_sem);
 			err = -ENOSPC;
 			f2fs_warn(sbi,
 				"ino:%lu, start:%lu, end:%lu, need to trigger GC to "
@@ -1702,16 +1705,21 @@ next_alloc:
 			GET_SEC_FROM_SEG(sbi, overprovision_segments(sbi)))) {
 			down_write(&sbi->gc_lock);
 			err = f2fs_gc(sbi, true, false, NULL_SEGNO);
-			if (err && err != -ENODATA && err != -EAGAIN)
+			if (err && err != -ENODATA && err != -EAGAIN) {
+				up_write(&sbi->pin_sem);
 				goto out_err;
+			}
 		}
 
-		down_write(&sbi->pin_sem);
 		map.m_seg_type = CURSEG_COLD_DATA_PINNED;
 
 		f2fs_lock_op(sbi);
-		f2fs_allocate_new_segments(sbi, CURSEG_COLD_DATA);
+		err = f2fs_allocate_new_segments(sbi, CURSEG_COLD_DATA, true);
 		f2fs_unlock_op(sbi);
+		if (err) {
+			up_write(&sbi->pin_sem);
+			goto out_err;
+		}
 
 		err = f2fs_map_blocks(inode, &map, 1, F2FS_GET_BLOCK_PRE_DIO);
 		up_write(&sbi->pin_sem);
