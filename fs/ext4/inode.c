@@ -4362,8 +4362,17 @@ int ext4_punch_hole(struct inode *inode, loff_t offset, loff_t length)
 
 	inode_lock(inode);
 
+	/*
+	 * For indirect-block based inodes, make sure that the hole is
+	 * within one block before last range.
+	 */
+	if (!ext4_test_inode_flag(inode, EXT4_INODE_EXTENTS))
+		max_length = sbi->s_bitmap_maxbytes - sb->s_blocksize;
+	else
+		max_length = sb->s_maxbytes;
+
 	/* No need to punch hole beyond i_size */
-	if (offset >= inode->i_size)
+	if (offset >= inode->i_size || offset >= max_length)
 		goto out_mutex;
 
 	/*
@@ -4377,10 +4386,8 @@ int ext4_punch_hole(struct inode *inode, loff_t offset, loff_t length)
 	}
 
 	/*
-	 * For punch hole the length + offset needs to be within one block
-	 * before last range. Adjust the length if it goes beyond that limit.
+	 * Adjust the length if it goes beyond the max limit.
 	 */
-	max_length = sbi->s_bitmap_maxbytes - inode->i_sb->s_blocksize;
 	if (offset + length > max_length)
 		length = max_length - offset;
 
