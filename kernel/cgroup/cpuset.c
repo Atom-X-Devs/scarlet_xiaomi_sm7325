@@ -1113,10 +1113,11 @@ static void update_tasks_cpumask(struct cpuset *cs)
 	css_task_iter_start(&cs->css, 0, &it);
 	while ((task = css_task_iter_next(&it))) {
 		/*
-		 * Percpu kthreads in top_cpuset are ignored
+		 * PF_NO_SETAFFINITY tasks are ignored.
+		 * All per cpu kthreads should have PF_NO_SETAFFINITY
+		 * flag set, see kthread_set_per_cpu().
 		 */
-		if (top_cs && (task->flags & PF_KTHREAD) &&
-		    kthread_is_per_cpu(task))
+		if (top_cs && (task->flags & PF_NO_SETAFFINITY))
 			continue;
 		update_cpus_allowed(cs, task, cs->effective_cpus);
 	}
