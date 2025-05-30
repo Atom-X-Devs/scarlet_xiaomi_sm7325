@@ -538,6 +538,7 @@ static int gdsc_set_mode(struct regulator_dev *rdev, unsigned int mode)
 	struct regulator_dev *parent_rdev;
 	uint32_t regval;
 	int ret = 0;
+	bool lock = false;
 
 	if (sc->skip_disable) {
 		switch (mode) {
@@ -566,7 +567,8 @@ static int gdsc_set_mode(struct regulator_dev *rdev, unsigned int mode)
 		 * state cannot change after checking due to a race with another
 		 * consumer.
 		 */
-		ww_mutex_lock(&parent_rdev->mutex, NULL);
+		if (ww_mutex_trylock(&parent_rdev->mutex))
+			lock = true;
 
 		if (!parent_rdev->use_count) {
 			dev_err(&rdev->dev,
@@ -641,7 +643,7 @@ static int gdsc_set_mode(struct regulator_dev *rdev, unsigned int mode)
 			__func__, sc->rdesc.name, mode, sc->is_gdsc_hw_ctrl_mode, regval);
 
 done:
-	if (rdev->supply)
+	if (rdev->supply && lock)
 		ww_mutex_unlock(&parent_rdev->mutex);
 
 	return ret;
