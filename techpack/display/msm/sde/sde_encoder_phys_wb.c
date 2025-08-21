@@ -1652,6 +1652,7 @@ static void _sde_encoder_phys_wb_destroy_internal_fb(
 		drm_framebuffer_unregister_private(wb_enc->fb_disable);
 		drm_framebuffer_remove(wb_enc->fb_disable);
 		wb_enc->fb_disable = NULL;
+		wb_enc->bo_disable[0] = NULL;
 	}
 
 	if (wb_enc->bo_disable[0]) {
