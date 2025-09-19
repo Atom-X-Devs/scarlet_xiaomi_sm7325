@@ -1317,12 +1317,14 @@ static void _sde_crtc_set_src_split_order(struct drm_crtc *crtc,
 	struct plane_state *prv_pstate, *cur_pstate, *nxt_pstate;
 	enum sde_layout prev_layout, cur_layout;
 	struct sde_kms *sde_kms;
+	struct sde_crtc *sde_crtc;
 	struct sde_rect left_rect, right_rect;
 	int32_t left_pid, right_pid;
 	int32_t stage;
 	int i;
 
 	sde_kms = _sde_crtc_get_kms(crtc);
+	sde_crtc = to_sde_crtc(crtc);
 	if (!sde_kms || !sde_kms->catalog) {
 		SDE_ERROR("invalid parameters\n");
 		return;
@@ -1348,8 +1350,11 @@ static void _sde_crtc_set_src_split_order(struct drm_crtc *crtc,
 			if ((!nxt_pstate)
 				    || (nxt_pstate->stage != cur_pstate->stage)
 				    || (nxt_pstate->sde_pstate->layout !=
-					cur_pstate->sde_pstate->layout))
+					cur_pstate->sde_pstate->layout)) {
+				mutex_lock(&sde_crtc->property_info.property_lock);
 				cur_pstate->sde_pstate->pipe_order_flags = 0;
+				mutex_unlock(&sde_crtc->property_info.property_lock);
+			}
 
 			continue;
 		}
@@ -1374,8 +1379,10 @@ static void _sde_crtc_set_src_split_order(struct drm_crtc *crtc,
 			swap(prv_pstate, cur_pstate);
 		}
 
+		mutex_lock(&sde_crtc->property_info.property_lock);
 		cur_pstate->sde_pstate->pipe_order_flags = SDE_SSPP_RIGHT;
 		prv_pstate->sde_pstate->pipe_order_flags = 0;
+		mutex_unlock(&sde_crtc->property_info.property_lock);
 	}
 
 	for (i = 0; i < cnt; i++) {
