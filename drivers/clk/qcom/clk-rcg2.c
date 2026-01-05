@@ -751,7 +751,6 @@ static int clk_rcg2_set_duty_cycle(struct clk_hw *hw, struct clk_duty *duty)
 	struct clk_rcg2 *rcg = to_clk_rcg2(hw);
 	int ret;
 	u32 notn_m_val, n_val, m_val, d_val, not2d_val, mask, cfg;
-	u32 duty_per = (duty->num * 100) / duty->den;
 
 	if (!rcg->mnd_width)
 		return 0;
@@ -769,7 +768,7 @@ static int clk_rcg2_set_duty_cycle(struct clk_hw *hw, struct clk_duty *duty)
 	n_val = (~(notn_m_val) + m_val) & mask;
 
 	/* Calculate 2d value */
-	d_val = DIV_ROUND_CLOSEST(n_val * duty_per * 2, 100);
+	d_val = DIV_ROUND_CLOSEST(n_val * duty->num * 2, duty->den);
 
 	/*
 	 * Check bit widths of 2d. If D is too big reduce duty cycle.
