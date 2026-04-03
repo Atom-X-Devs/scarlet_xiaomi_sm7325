@@ -283,10 +283,10 @@ void ftrace_likely_update(struct ftrace_likely_data *f, int val,
 #define data_race(expr)							\
 ({									\
 	__unqual_scalar_typeof(({ expr; })) __v = ({			\
-		kcsan_disable_current();				\
+		__kcsan_disable_current();				\
 		expr;							\
 	});								\
-	kcsan_enable_current();						\
+	__kcsan_enable_current();					\
 	__v;								\
 })
 
