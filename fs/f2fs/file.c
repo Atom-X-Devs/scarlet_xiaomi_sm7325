@@ -911,6 +911,23 @@ int f2fs_setattr(struct dentry *dentry, struct iattr *attr)
 	if (err)
 		return err;
 
+	if ((attr->ia_valid & ATTR_SIZE) && f2fs_is_pinned_file(inode)) {
+		/*
+		 * It may break segment-aligned fallocate recovery
+		 * mechanism, so do not allow larger size truncation.
+		 */
+		if (attr->ia_size > i_size_read(inode))
+			return -EINVAL;
+		/*
+		 * To prevent scattered pin block generation, we don't
+		 * allow smaller/equal size unaligned truncation for
+		 * pinned file.
+		 */
+		else if (!IS_ALIGNED(attr->ia_size,
+			F2FS_BLK_TO_BYTES(F2FS_I_SB(inode)->blocks_per_seg)))
+			return -EINVAL;
+	}
+
 	if (is_quota_modification(inode, attr)) {
 		err = dquot_initialize(inode);
 		if (err)
