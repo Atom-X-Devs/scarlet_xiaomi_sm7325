@@ -72,7 +72,8 @@ struct hwmon_node {
 
 #define UP_WAKE 1
 #define DOWN_WAKE 2
-static DEFINE_SPINLOCK(irq_lock);
+DEFINE_SPINLOCK(irq_lock);
+EXPORT_SYMBOL(irq_lock);
 
 static LIST_HEAD(hwmon_list);
 static DEFINE_MUTEX(list_lock);
@@ -262,26 +263,14 @@ static int __bw_hwmon_hw_sample_end(struct bw_hwmon *hwmon)
 	return 1;
 }
 
-static int __bw_hwmon_sample_end(struct bw_hwmon *hwmon)
+int __bw_hwmon_sample_end(struct bw_hwmon *hwmon)
 {
 	if (hwmon->set_hw_events)
 		return __bw_hwmon_hw_sample_end(hwmon);
 	else
 		return __bw_hwmon_sw_sample_end(hwmon);
 }
-
-int bw_hwmon_sample_end(struct bw_hwmon *hwmon)
-{
-	unsigned long flags;
-	int wake;
-
-	spin_lock_irqsave(&irq_lock, flags);
-	wake = __bw_hwmon_sample_end(hwmon);
-	spin_unlock_irqrestore(&irq_lock, flags);
-
-	return wake;
-}
-EXPORT_SYMBOL(bw_hwmon_sample_end);
+EXPORT_SYMBOL(__bw_hwmon_sample_end);
 
 static unsigned long to_mbps_zone(struct hwmon_node *node, unsigned long mbps)
 {

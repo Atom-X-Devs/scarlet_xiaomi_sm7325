@@ -8,6 +8,7 @@
 
 #include <linux/kernel.h>
 #include <linux/devfreq.h>
+#include <linux/spinlock.h>
 
 /**
  * struct bw_hwmon - dev BW HW monitor info
@@ -58,9 +59,10 @@ struct bw_hwmon {
 };
 
 #if IS_ENABLED(CONFIG_DEVFREQ_GOV_QCOM_BW_HWMON)
+extern spinlock_t irq_lock;
 int register_bw_hwmon(struct device *dev, struct bw_hwmon *hwmon);
 int update_bw_hwmon(struct bw_hwmon *hwmon);
-int bw_hwmon_sample_end(struct bw_hwmon *hwmon);
+int __bw_hwmon_sample_end(struct bw_hwmon *hwmon);
 #else
 static inline int register_bw_hwmon(struct device *dev,
 					struct bw_hwmon *hwmon)
@@ -71,7 +73,7 @@ static inline int update_bw_hwmon(struct bw_hwmon *hwmon)
 {
 	return 0;
 }
-static inline int bw_hwmon_sample_end(struct bw_hwmon *hwmon)
+inline int __bw_hwmon_sample_end(struct bw_hwmon *hwmon)
 {
 	return 0;
 }
