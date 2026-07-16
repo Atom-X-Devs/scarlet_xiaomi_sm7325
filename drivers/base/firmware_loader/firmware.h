@@ -131,6 +131,11 @@ static inline bool fw_state_is_aborted(struct fw_priv *fw_priv)
 	return __fw_state_check(fw_priv, FW_STATUS_ABORTED);
 }
 
+static inline bool fw_state_is_done(struct fw_priv *fw_priv)
+{
+	return __fw_state_check(fw_priv, FW_STATUS_DONE);
+}
+
 static inline void fw_state_start(struct fw_priv *fw_priv)
 {
 	__fw_state_set(fw_priv, FW_STATUS_LOADING);
