@@ -2325,17 +2325,19 @@ static void zram_destroy_comps(struct zram *zram)
 		struct zcomp *comp = zram->comps[prio];
 
 		zram->comps[prio] = NULL;
+		zram->comp_algs[prio] = NULL;
 		if (!comp)
 			continue;
 		zcomp_destroy(comp);
 		zram->num_active_comps--;
 	}
+
+	zram_comp_params_reset(zram);
+	comp_algorithm_set(zram, ZRAM_PRIMARY_COMP, default_compressor);
 }
 
 static void zram_reset_device(struct zram *zram)
 {
-	u32 prio;
-
 	down_write(&zram->init_lock);
 
 	WRITE_ONCE(zram->limit_pages, 0);
@@ -2347,9 +2349,6 @@ static void zram_reset_device(struct zram *zram)
 	zram_meta_free(zram, zram->disksize);
 	zram->disksize = 0;
 	zram_destroy_comps(zram);
-	for (prio = ZRAM_PRIMARY_COMP; prio < ZRAM_MAX_COMPS; prio++)
-		zram->comp_algs[prio] = NULL;
-	zram_comp_params_reset(zram);
 	memset(&zram->stats, 0, sizeof(zram->stats));
 	atomic_set(&zram->pp_in_progress, 0);
 	reset_bdev(zram);
@@ -2358,7 +2357,6 @@ static void zram_reset_device(struct zram *zram)
 	zram->bd_wb_limit = 0;
 #endif
 
-	comp_algorithm_set(zram, ZRAM_PRIMARY_COMP, default_compressor);
 	up_write(&zram->init_lock);
 }
 
