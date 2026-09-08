@@ -1099,6 +1099,10 @@ int ieee80211_register_hw(struct ieee80211_hw *hw)
 			sizeof(struct ieee80211_he_mcs_nss_supp) +
 			IEEE80211_HE_PPE_THRES_MAX_LEN + 1;
 
+	if (local->hw.wiphy->bands[NL80211_BAND_6GHZ])
+		local->scan_ies_len +=
+			3 + sizeof(struct ieee80211_he_6ghz_capa);
+
 	if (!local->ops->hw_scan) {
 		/* For hw_scan, driver needs to set these up. */
 		local->hw.wiphy->max_scan_ssids = 4;
