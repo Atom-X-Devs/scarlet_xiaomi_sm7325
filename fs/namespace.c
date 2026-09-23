@@ -2741,7 +2741,7 @@ static int do_set_group(struct path *from_path, struct path *to_path)
 		goto out;
 
 	/* Setting sharing groups is only allowed on private mounts */
-	if (IS_MNT_SHARED(to) || IS_MNT_SLAVE(to))
+	if (IS_MNT_SHARED(to) || IS_MNT_SLAVE(to) || IS_MNT_UNBINDABLE(to))
 		goto out;
 
 	/* From should not be private */
