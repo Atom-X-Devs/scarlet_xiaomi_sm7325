@@ -1667,7 +1667,7 @@ static long do_wait(struct wait_opts *wo)
 			break;
 		if (signal_pending(current))
 			break;
-		schedule();
+		freezable_schedule();
 	} while (1);
 
 	__set_current_state(TASK_RUNNING);
