@@ -1473,7 +1473,8 @@ static ssize_t do_sendfile(int out_fd, int in_fd, loff_t *ppos,
 		goto fput_in;
 	retval = -ESPIPE;
 	if (!ppos) {
-		pos = in.file->f_pos;
+		/* f_pos is not locked here; racing updates are benign */
+		pos = data_race(in.file->f_pos);
 	} else {
 		pos = *ppos;
 		if (!(in.file->f_mode & FMODE_PREAD))
@@ -1496,7 +1497,8 @@ static ssize_t do_sendfile(int out_fd, int in_fd, loff_t *ppos,
 		goto fput_out;
 	in_inode = file_inode(in.file);
 	out_inode = file_inode(out.file);
-	out_pos = out.file->f_pos;
+	/* see above */
+	out_pos = data_race(out.file->f_pos);
 	retval = rw_verify_area(WRITE, out.file, &out_pos, count);
 	if (retval < 0)
 		goto fput_out;
@@ -1531,11 +1533,12 @@ static ssize_t do_sendfile(int out_fd, int in_fd, loff_t *ppos,
 		add_wchar(current, retval);
 		fsnotify_access(in.file);
 		fsnotify_modify(out.file);
-		out.file->f_pos = out_pos;
+		/* see above */
+		data_race(out.file->f_pos = out_pos);
 		if (ppos)
 			*ppos = pos;
 		else
-			in.file->f_pos = pos;
+			data_race(in.file->f_pos = pos);
 	}
 
 	inc_syscr(current);
