@@ -1939,11 +1939,18 @@ send_events:
 		/*
 		 * Always short-circuit for fatal signals to allow
 		 * threads to make a timely exit without the chance of
-		 * finding more events available and fetching
-		 * repeatedly.
+		 * finding more events available and fetching repeatedly.
+		 * The wakeup that got us here may have been the only
+		 * one for the events on ->rdllist, so pass it on to the
+		 * next waiter, as ep_done_scan() would have.
 		 */
+		spin_lock_irq(&ep->lock);
+		if (!list_empty(&ep->rdllist))
+			wake_up(&ep->wq);
+		spin_unlock_irq(&ep->lock);
 		res = -EINTR;
 	}
+
 	/*
 	 * Try to transfer events to user space. In case we get 0 events and
 	 * there's still timeout left over, we go trying again in search of
