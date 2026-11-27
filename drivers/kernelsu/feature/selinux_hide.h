@@ -428,25 +428,4 @@ static __always_inline bool ksu_should_destroy_context(const char *str, size_t l
 	return ksu_rule_is_hidden(str + t1_off, t1_len, str + t2_off, t2_len);
 }
 
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpragmas"
-#pragma GCC diagnostic ignored "-Walloca"
-static noinline void do_useless_alloc(size_t sz)
-{
-	char random[4];
-	get_random_bytes((void *)&random, 4);
-
-	uint8_t *s = (uint8_t *)&random;
-	int n = ((s[0] ?: 64) + (s[1] ?: 32) + (s[2] ?: 16) + (s[3] ?: 8)) / 2;
-	char *stack = __builtin_alloca(n);
-
-	if (sz > 256)
-		sz = 256;
-
-	char *heap __zoffstack(sz * 4 + n);
-	memset_explicit(heap, s[0], sz * 4 + n);
-	memset_explicit(stack, s[1], n);
-}
-#pragma GCC diagnostic pop
-
 #endif
