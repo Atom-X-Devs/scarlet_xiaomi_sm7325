@@ -62,14 +62,6 @@ extern void irq_exit(void);
 #define arch_nmi_exit()		do { } while (0)
 #endif
 
-#ifdef CONFIG_TINY_RCU
-static inline void rcu_nmi_enter(void) { }
-static inline void rcu_nmi_exit(void) { }
-#else
-extern void rcu_nmi_enter(void);
-extern void rcu_nmi_exit(void);
-#endif
-
 #define nmi_enter()						\
 	do {							\
 		arch_nmi_enter();				\
@@ -78,14 +70,14 @@ extern void rcu_nmi_exit(void);
 		ftrace_nmi_enter();				\
 		BUG_ON(in_nmi());				\
 		preempt_count_add(NMI_OFFSET + HARDIRQ_OFFSET);	\
-		rcu_nmi_enter();				\
+		ct_nmi_enter();				\
 		trace_hardirq_enter();				\
 	} while (0)
 
 #define nmi_exit()						\
 	do {							\
 		trace_hardirq_exit();				\
-		rcu_nmi_exit();					\
+		ct_nmi_exit();					\
 		BUG_ON(!in_nmi());				\
 		preempt_count_sub(NMI_OFFSET + HARDIRQ_OFFSET);	\
 		ftrace_nmi_exit();				\
