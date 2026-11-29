@@ -226,7 +226,6 @@ asmlinkage notrace void secondary_start_kernel(void)
 		init_gic_priority_masking();
 
 	rcutree_report_cpu_starting(cpu);
-	preempt_disable();
 	trace_hardirqs_off();
 
 	/*
