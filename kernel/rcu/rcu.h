@@ -71,8 +71,6 @@
 
 extern int sysctl_sched_rt_runtime;
 
-extern int sysctl_sched_rt_runtime;
-
 /*
  * Return the counter portion of a sequence number previously returned
  * by rcu_seq_snap() or rcu_seq_current().
