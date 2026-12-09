@@ -15,6 +15,7 @@
 #include <linux/smp_types.h>
 
 typedef void (*smp_call_func_t)(void *info);
+typedef bool (*smp_cond_func_t)(int cpu, void *info);
 
 /*
  * structure shares (partial) layout with struct irq_work
@@ -50,7 +51,8 @@ int smp_call_function_single(int cpuid, smp_call_func_t func, void *info,
 			     int wait);
 
 void on_each_cpu_cond_mask(smp_cond_func_t cond_func, smp_call_func_t func,
-			   void *info, bool wait, const struct cpumask *mask);
+			   void *info, bool wait, gfp_t gfp_flags,
+			   const struct cpumask *mask);
 
 int smp_call_function_single_async(int cpu, struct __call_single_data *csd);
 
@@ -99,7 +101,8 @@ static inline void on_each_cpu_mask(const struct cpumask *mask,
  * set. Use local_irq_save/restore() instead of local_irq_disable/enable().
  */
 static inline void on_each_cpu_cond(smp_cond_func_t cond_func,
-				    smp_call_func_t func, void *info, bool wait)
+				    smp_call_func_t func, void *info, bool wait,
+				    gfp_t gfp_flags)
 {
 	on_each_cpu_cond_mask(cond_func, func, info, wait, cpu_online_mask);
 }

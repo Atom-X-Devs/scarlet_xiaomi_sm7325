@@ -39,8 +39,8 @@ EXPORT_SYMBOL(smp_call_function_single_async);
  * Preemption is disabled here to make sure the cond_func is called under the
  * same condtions in UP and SMP.
  */
-void on_each_cpu_cond_mask(smp_cond_func_t cond_func,
-			   smp_call_func_t func, void *info, bool wait,
+void on_each_cpu_cond_mask(smp_cond_func_t cond_func, smp_call_func_t func,
+			   void *info, bool wait, gfp_t gfp_flags,
 			   const struct cpumask *mask)
 {
 	unsigned long flags;
