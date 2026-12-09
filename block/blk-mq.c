@@ -587,28 +587,12 @@ static void __blk_mq_complete_request_remote(void *data)
 	q->mq_ops->complete(rq);
 }
 
-static inline bool blk_mq_complete_need_ipi(struct request *rq)
-{
-	int cpu = raw_smp_processor_id();
-
-	if (!IS_ENABLED(CONFIG_SMP) ||
-	    !test_bit(QUEUE_FLAG_SAME_COMP, &rq->q->queue_flags))
-		return false;
-
-	/* same CPU or cache domain?  Complete locally */
-	if (cpu == rq->mq_ctx->cpu ||
-	    (!test_bit(QUEUE_FLAG_SAME_FORCE, &rq->q->queue_flags) &&
-	     cpus_share_cache(cpu, rq->mq_ctx->cpu)))
-		return false;
-
-	/* don't try to IPI to an offline CPU */
-	return cpu_online(rq->mq_ctx->cpu);
-}
-
 static void __blk_mq_complete_request(struct request *rq)
 {
 	struct blk_mq_ctx *ctx = rq->mq_ctx;
 	struct request_queue *q = rq->q;
+	bool shared = false;
+	int cpu;
 
 	WRITE_ONCE(rq->state, MQ_RQ_COMPLETE);
 	/*
@@ -635,12 +619,18 @@ static void __blk_mq_complete_request(struct request *rq)
 		return;
 	}
 
-	if (blk_mq_complete_need_ipi(rq)) {
+	cpu = get_cpu();
+	if (!test_bit(QUEUE_FLAG_SAME_FORCE, &q->queue_flags))
+		shared = cpus_share_cache(cpu, ctx->cpu) &&
+			 cpus_equal_capacity(cpu, ctx->cpu);
+
+	if (cpu != ctx->cpu && !shared && cpu_online(ctx->cpu)) {
 		INIT_CSD(&rq->csd, __blk_mq_complete_request_remote, rq);
 		smp_call_function_single_async(ctx->cpu, &rq->csd);
 	} else {
 		q->mq_ops->complete(rq);
 	}
+	put_cpu();
 }
 
 static void hctx_unlock(struct blk_mq_hw_ctx *hctx, int srcu_idx)

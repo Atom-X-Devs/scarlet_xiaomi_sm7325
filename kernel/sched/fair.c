@@ -10811,14 +10811,6 @@ static struct rq *find_busiest_queue(struct lb_env *env,
 		if (!nr_running)
 			continue;
 
-		/*
-		 * Don't waste time checking whether an idle cfs_rq could be the
-		 * busiest queue. Furthermore, this can end up selecting a cfs_rq
-		 * with a high load but being idle in case of migrate_load.
-		 */
-		if (!rq->cfs.h_nr_runnable)
-			continue;
-
 		capacity = capacity_of(i);
 
 		/*
@@ -11670,9 +11662,6 @@ out:
 static inline int find_new_ilb(void)
 {
 	int ilb;
-
-	if (static_branch_likely(&sched_asym_cpucapacity))
-		return find_energy_aware_new_ilb();
 
 	for_each_cpu_and(ilb, nohz.idle_cpus_mask,
 			      housekeeping_cpumask(HK_TYPE_MISC)) {

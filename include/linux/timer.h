@@ -202,6 +202,10 @@ static inline int del_timer_sync(struct timer_list *timer)
 	return timer_delete_sync(timer);
 }
 
+#define del_singleshot_timer_sync(t) del_timer_sync(t)
+
+extern bool timer_curr_running(struct timer_list *timer);
+
 /**
  * del_timer - Delete a pending timer
  * @timer:	The timer to be deleted
@@ -214,8 +218,6 @@ static inline int del_timer(struct timer_list *timer)
 {
 	return timer_delete(timer);
 }
-
-#define del_singleshot_timer_sync(t) timer_delete_sync(t)
 
 extern void init_timers(void);
 struct hrtimer;

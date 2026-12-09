@@ -148,10 +148,20 @@ static void __notify_execute_cb(struct i915_request *rq)
 	if (list_empty(&rq->execute_cb))
 		return;
 
-	llist_for_each_entry_safe(cb, cn,
-				  llist_del_all(&rq->execute_cb),
-				  work.node.llist)
-		fn(&cb->work);
+	list_for_each_entry(cb, &rq->execute_cb, link)
+		irq_work_queue(&cb->work);
+
+	/*
+	 * XXX Rollback on __i915_request_unsubmit()
+	 *
+	 * In the future, perhaps when we have an active time-slicing scheduler,
+	 * it will be interesting to unsubmit parallel execution and remove
+	 * busywaits from the GPU until their master is restarted. This is
+	 * quite hairy, we have to carefully rollback the fence and do a
+	 * preempt-to-idle cycle on the target engine, all the while the
+	 * master execute_cb may refire.
+	 */
+	INIT_LIST_HEAD(&rq->execute_cb);
 }
 
 static inline void
@@ -351,23 +361,16 @@ __i915_request_await_execution(struct i915_request *rq,
 		cb->work.func = irq_execute_cb_hook;
 	}
 
-	/*
-	 * Register the callback first, then see if the signaler is already
-	 * active. This ensures that if we race with the
-	 * __notify_execute_cb from i915_request_submit() and we are not
-	 * included in that list, we get a second bite of the cherry and
-	 * execute it ourselves. After this point, a future
-	 * i915_request_submit() will notify us.
-	 *
-	 * In i915_request_retire() we set the ACTIVE bit on a completed
-	 * request (then flush the execute_cb). So by registering the
-	 * callback first, then checking the ACTIVE bit, we serialise with
-	 * the completed/retired request.
-	 */
-	if (llist_add(&cb->work.node.llist, &signal->execute_cb)) {
-		if (i915_request_is_active(signal) ||
-		    __request_in_flight(signal))
-			__notify_execute_cb_imm(signal);
+	spin_lock_irq(&signal->lock);
+	if (i915_request_is_active(signal)) {
+		if (hook) {
+			hook(rq, &signal->fence);
+			i915_request_put(signal);
+		}
+		i915_sw_fence_complete(cb->fence);
+		kmem_cache_free(global.slab_execute_cbs, cb);
+	} else {
+		list_add_tail(&cb->link, &signal->execute_cb);
 	}
 	spin_unlock_irq(&signal->lock);
 
