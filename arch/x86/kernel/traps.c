@@ -103,7 +103,7 @@ void ist_enter(struct pt_regs *regs)
 		 * NMI processing.  We don't want in_nmi() to return true,
 		 * but we need to notify RCU.
 		 */
-		rcu_nmi_enter();
+		ct_nmi_enter();
 	}
 
 	preempt_disable();
@@ -118,7 +118,7 @@ void ist_exit(struct pt_regs *regs)
 	preempt_enable_no_resched();
 
 	if (!user_mode(regs))
-		rcu_nmi_exit();
+		ct_nmi_exit();
 }
 
 /**
@@ -582,7 +582,7 @@ dotraplinkage void notrace do_int3(struct pt_regs *regs, long error_code)
 
 	/*
 	 * Use ist_enter despite the fact that we don't use an IST stack.
-	 * We can be called from a kprobe in non-CONTEXT_KERNEL kernel
+	 * We can be called from a kprobe in non-CT_STATE_KERNEL kernel
 	 * mode or even during context tracking state changes.
 	 *
 	 * This means that we can't schedule.  That's okay.
