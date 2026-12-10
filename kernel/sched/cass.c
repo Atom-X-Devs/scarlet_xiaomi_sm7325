@@ -35,6 +35,8 @@ struct cass_cpu_cand {
 	unsigned long eff_util;
 	unsigned long util;
 	bool fits;
+	bool rt_blocked;
+	bool rt_pinned;
 };
 
 static __always_inline
@@ -123,6 +125,28 @@ bool cass_task_latency_sensitive(struct task_struct *p)
 #endif
 }
 
+static __always_inline
+bool cass_rt_group_throttled(struct task_struct *p, int cpu)
+{
+#ifdef CONFIG_RT_GROUP_SCHED
+	struct task_group *tg;
+
+	/* PI-boosted tasks temporarily unthrottle their RT group hierarchy. */
+	if (p->prio != p->normal_prio)
+		return false;
+
+	tg = rt_group_sched_enabled() ? task_group(p) : &root_task_group;
+	for (; tg; tg = tg->parent) {
+		struct rt_rq *rt_rq = tg->rt_rq ? tg->rt_rq[cpu] : NULL;
+
+		if (rt_rq && READ_ONCE(rt_rq->rt_throttled) &&
+		    !READ_ONCE(rt_rq->rt_nr_boosted))
+			return true;
+	}
+#endif
+	return false;
+}
+
 /*
  * Returns true if @c is a CPU with the maximum possible original capacity and
  * there's only one such CPU in the system (i.e., if @c is the prime CPU).
@@ -148,6 +172,10 @@ bool cass_cpu_better(const struct cass_cpu_cand *a,
 #define cass_eq(a, b) ({ res = (a) == (b); })
 	long res;
 
+	/* A waking RT task can preempt CFS even on an overloaded CPU. */
+	if (cass_cmp(b->rt_blocked, a->rt_blocked))
+		goto done;
+
 	/* Prefer the CPU that's not overloaded */
 	if (cass_cmp(b->eff_util > b->cap_max, a->eff_util > a->cap_max))
 		goto done;
@@ -156,6 +184,10 @@ bool cass_cpu_better(const struct cass_cpu_cand *a,
 	if (b->eff_util > b->cap_max && a->eff_util > a->cap_max &&
 	    cass_cmp(b->eff_util * SCHED_CAPACITY_SCALE / b->cap_max,
 		     a->eff_util * SCHED_CAPACITY_SCALE / a->cap_max))
+		goto done;
+
+	/* Avoid displacing a pinned RT task when capacity permits. */
+	if (cass_cmp(b->rt_pinned, a->rt_pinned))
 		goto done;
 
 	/* Prefer the CPU that fits the task */
@@ -269,10 +301,6 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		/* Get the _current_, throttled maximum capacity of this CPU */
 		curr->cap_max = max(get_actual_cpu_capacity(cpu), 1UL);
 
-		/* Prefer the CPU that more closely meets the uclamp minimum */
-		if (curr->cap_max < uc_min && curr->cap_max < best->cap_max)
-			continue;
-
 		/*
 		 * Check if this CPU is idle or only has SCHED_IDLE tasks. For
 		 * sync wakes, treat the current CPU as idle if @current is the
@@ -284,6 +312,34 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		if (sync_idle && rt && rt_task(current))
 			sync_idle = !dl_task(current) &&
 				    should_honor_rt_sync(rq, p, true);
+		curr->rt_blocked = false;
+		curr->rt_pinned = false;
+		if (rt) {
+			struct task_struct *rq_curr = rcu_dereference_raw(rq->curr);
+			bool rt_handoff = sync_idle && rq_curr == current &&
+					  rt_task(rq_curr);
+
+			if ((rq_curr && rt_task(rq_curr) && !rt_handoff &&
+			     rq_curr->prio <= p->prio) ||
+			    READ_ONCE(rq->dl.dl_nr_running) ||
+			    (!rt_handoff && READ_ONCE(rq->rt.rt_nr_running) &&
+			     READ_ONCE(rq->rt.highest_prio.curr) <= p->prio) ||
+			    cass_rt_group_throttled(p, cpu)) {
+				curr->rt_blocked = true;
+				sync_idle = false;
+			} else if (rq_curr && rt_task(rq_curr) && !rt_handoff) {
+				curr->rt_pinned = rq_curr->nr_cpus_allowed < 2;
+			}
+		}
+
+		/*
+		 * Prefer the CPU that more closely meets the uclamp minimum,
+		 * unless a smaller CPU can dispatch RT while @best is blocked.
+		 */
+		if (curr->cap_max < uc_min && curr->cap_max < best->cap_max &&
+		    (curr->rt_blocked || !best->rt_blocked))
+			continue;
+
 		if (sync_idle || choose_idle_cpu(cpu, p)) {
 			is_idle = true;
 
@@ -323,6 +379,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		    (latency_sensitive ||
 		     uc_min <= arch_scale_min_freq_capacity(cpu)) &&
 		    !cass_prime_cpu(curr) &&
+		    !curr->rt_blocked && !curr->rt_pinned &&
 		    curr->fits &&
 		    curr->eff_util <= curr->cap_max) {
 			/* Discard any previous non-idle candidate */
