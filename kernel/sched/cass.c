@@ -38,29 +38,50 @@ struct cass_cpu_cand {
 };
 
 static __always_inline
-void cass_cpu_util(struct cass_cpu_cand *c, int this_cpu, bool sync)
+void cass_cpu_util(struct cass_cpu_cand *c, struct task_struct *p,
+		   int this_cpu, bool sync, bool rt)
 {
 	struct rq *rq = cpu_rq(c->cpu);
 	struct cfs_rq *cfs_rq = &rq->cfs;
+	bool sub_curr = sync && c->cpu == this_cpu &&
+			current->sched_class == &fair_sched_class;
 	unsigned long est;
 
 	/* Get this CPU's utilization from CFS tasks */
 	c->util = READ_ONCE(cfs_rq->avg.util_avg);
-	if (sched_feat(UTIL_EST)) {
-		est = READ_ONCE(cfs_rq->avg.util_est);
-		if (est > c->util) {
-			/* Don't deduct @current's util from estimated util */
-			sync = false;
-			c->util = est;
-		}
-	}
 
 	/*
-	 * Deduct @current's util from this CPU if this is a sync wake, unless
-	 * @current is an RT task; RT tasks don't have per-entity load tracking.
+	 * Add @p's util_avg to this CPU if it's not @p's CPU; @p's decayed
+	 * util_avg is already included in task_cpu(p)'s cfs_rq->avg.util_avg.
 	 */
-	if (sync && c->cpu == this_cpu && !rt_task(current))
-		c->util -= min(c->util, task_util(current));
+	if (!rt && c->cpu != task_cpu(p))
+		c->util += task_util(p);
+
+	/*
+	 * Deduct @current's util from this CPU if this is a sync wake, provided
+	 * @current is a CFS task with per-entity load tracking.
+	 */
+	if (sub_curr)
+		lsub_positive(&c->util, task_util(current));
+
+	if (sched_feat(UTIL_EST)) {
+		est = READ_ONCE(cfs_rq->avg.util_est);
+
+		/*
+		 * During wake-up or fork, @p isn't enqueued yet and doesn't
+		 * contribute to any cfs_rq->avg.util_est, including
+		 * task_cpu(p).
+		 */
+		if (!rt)
+			est += _task_util_est(p);
+
+		/* Deduct @current's estimated util on sync wakes */
+		if (sub_curr)
+			lsub_positive(&est, _task_util_est(current));
+
+		if (est > c->util)
+			c->util = est;
+	}
 
 	/* Get the utilization of everything other than CFS tasks */
 	c->hard_util = cpu_util_rt(rq) + cpu_util_dl(rq) + cpu_util_irq(rq);
@@ -250,15 +271,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		}
 
 		/* Get this CPU's capacity and utilization */
-		cass_cpu_util(curr, this_cpu, sync);
-
-		/*
-		 * Add @p's utilization to this CPU if it's not @p's CPU, to
-		 * find what this CPU's relative utilization would look like if
-		 * @p were on it.
-		 */
-		if (cpu != task_cpu(p))
-			curr->util += p_util;
+		cass_cpu_util(curr, p, this_cpu, sync, rt);
 
 		/*
 		 * Calculate the effective utilization for this CPU candidate;
