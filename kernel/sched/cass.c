@@ -232,7 +232,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		struct cass_cpu_cand *curr = &cands[cidx];
 		struct cpuidle_state *idle_state;
 		struct rq *rq = cpu_rq(cpu);
-		bool is_idle = false;
+		bool is_idle = false, sync_idle;
 
 		/* Get the original, maximum _possible_ capacity of this CPU */
 		curr->cap_orig = arch_scale_cpu_capacity(cpu);
@@ -250,8 +250,12 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		 * only running task.
 		 */
 		curr->cpu = cpu;
-		if ((sync && cpu == this_cpu && rq->nr_running == 1) ||
-		    choose_idle_cpu(cpu, p)) {
+		sync_idle = sync && cpu == this_cpu &&
+			    rq->nr_running - cfs_h_nr_delayed(rq) == 1;
+		if (sync_idle && rt && rt_task(current))
+			sync_idle = !dl_task(current) &&
+				    should_honor_rt_sync(rq, p, true);
+		if (sync_idle || choose_idle_cpu(cpu, p)) {
 			is_idle = true;
 
 			/* Nonzero exit latency indicates this CPU is idle */
