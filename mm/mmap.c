@@ -2394,7 +2394,7 @@ static void unmap_region(struct mm_struct *mm, struct maple_tree *mt,
 
 	free_pgtables(&tlb, mt, vma, prev ? prev->vm_end : FIRST_USER_ADDRESS,
 				 next ? next->vm_start : USER_PGTABLES_CEILING,
-				 tree_start, tree_end, true);
+				 tree_start, tree_end, mm_wr_locked);
 	tlb_finish_mmu(&tlb, start, end);
 }
 
