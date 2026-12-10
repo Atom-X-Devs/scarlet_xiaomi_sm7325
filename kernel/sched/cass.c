@@ -108,6 +108,22 @@ void cass_cpu_util(struct cass_cpu_cand *c, struct task_struct *p,
 }
 
 /*
+ * Returns true if @p belongs to a latency-sensitive cgroup (e.g. Android's
+ * top-app). Caller holds p->pi_lock in non-preemptible context.
+ */
+static __always_inline
+bool cass_task_latency_sensitive(struct task_struct *p)
+{
+#ifdef CONFIG_UCLAMP_TASK_GROUP
+	struct task_group *tg = task_group(p);
+
+	return tg && READ_ONCE(tg->latency_sensitive);
+#else
+	return false;
+#endif
+}
+
+/*
  * Returns true if @c is a CPU with the maximum possible original capacity and
  * there's only one such CPU in the system (i.e., if @c is the prime CPU).
  */
@@ -198,6 +214,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 	struct cass_cpu_cand cands[2], *best = cands;
 	int this_cpu = raw_smp_processor_id();
 	unsigned long p_util, uc_min, uc_max;
+	bool latency_sensitive = cass_task_latency_sensitive(p);
 	bool has_idle = false;
 	int cidx = 0, cpu, prev_llc_id;
 
@@ -303,7 +320,8 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		 * overloaded before discarding non-idle candidates.
 		 */
 		if (is_idle && !has_idle &&
-		    uc_min <= arch_scale_min_freq_capacity(cpu) &&
+		    (latency_sensitive ||
+		     uc_min <= arch_scale_min_freq_capacity(cpu)) &&
 		    !cass_prime_cpu(curr) &&
 		    curr->fits &&
 		    curr->eff_util <= curr->cap_max) {
