@@ -262,12 +262,9 @@ static inline cfi_check_fn find_shadow_check_fn(unsigned long ptr)
 	return NULL;
 }
 
-#endif /* CONFIG_CFI_CLANG_SHADOW */
-
-static inline cfi_check_fn find_module_check_fn(unsigned long ptr)
-{
-	cfi_check_fn fn = NULL;
-	struct module *mod;
+	rcu = rcu_is_watching();
+	if (!rcu)
+		ct_nmi_enter();
 
 	rcu_read_lock_sched();
 	mod = __module_address(ptr);
@@ -294,9 +291,9 @@ static inline cfi_check_fn find_check_fn(unsigned long ptr)
 		if (IS_ENABLED(CONFIG_CFI_CLANG_SHADOW))
 			fn = find_shadow_check_fn(ptr);
 
-		if (!fn)
-			fn = find_module_check_fn(ptr);
-	});
+out:
+	if (!rcu)
+		ct_nmi_exit();
 
 	return fn;
 }

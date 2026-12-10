@@ -918,7 +918,7 @@ asmlinkage void do_serror(struct pt_regs *regs, unsigned int esr)
 
 asmlinkage void enter_from_user_mode(void)
 {
-	CT_WARN_ON(ct_state() != CONTEXT_USER);
+	CT_WARN_ON(ct_state() != CT_STATE_USER);
 	user_exit_irqoff();
 }
 NOKPROBE_SYMBOL(enter_from_user_mode);

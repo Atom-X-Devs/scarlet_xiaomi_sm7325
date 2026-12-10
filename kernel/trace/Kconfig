@@ -135,6 +135,7 @@ config TRACING
 	select BINARY_PRINTF
 	select EVENT_TRACING
 	select TRACE_CLOCK
+	select TASKS_RCU if PREEMPTION
 
 config TRACE_PRINTK
 	bool "Enable trace_printk()"
