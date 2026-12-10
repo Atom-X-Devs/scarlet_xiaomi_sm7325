@@ -125,7 +125,7 @@ bool cass_cpu_better(const struct cass_cpu_cand *a,
 	if (cass_cmp(b->util, a->util))
 		goto done;
 
-	/* Prefer the CPU that is idle (only relevant for uclamped tasks) */
+	/* Prefer the CPU that is idle */
 	if (cass_cmp(!!a->exit_lat, !!b->exit_lat))
 		goto done;
 
@@ -211,6 +211,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		struct cass_cpu_cand *curr = &cands[cidx];
 		struct cpuidle_state *idle_state;
 		struct rq *rq = cpu_rq(cpu);
+		bool is_idle = false;
 
 		/* Get the original, maximum _possible_ capacity of this CPU */
 		curr->cap_orig = arch_scale_cpu_capacity(cpu);
@@ -230,20 +231,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		curr->cpu = cpu;
 		if ((sync && cpu == this_cpu && rq->nr_running == 1) ||
 		    choose_idle_cpu(cpu, p)) {
-			/*
-			 * A non-idle candidate may be better for energy
-			 * efficiency when @p is uclamp boosted above @curr's
-			 * minimum capacity, or when the only idle candidate
-			 * found so far is the prime CPU. Otherwise, prefer idle
-			 * candidates.
-			 */
-			if (!has_idle &&
-			    uc_min <= arch_scale_min_freq_capacity(cpu) &&
-			    !cass_prime_cpu(curr)) {
-				/* Discard any previous non-idle candidate */
-				best = curr;
-				has_idle = true;
-			}
+			is_idle = true;
 
 			/* Nonzero exit latency indicates this CPU is idle */
 			curr->exit_lat = 1;
@@ -280,6 +268,24 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		 * disregards thermal pressure.
 		 */
 		curr->eff_util = max(curr->util + curr->hard_util, uc_min);
+
+		/*
+		 * A non-idle candidate may be better for energy efficiency when
+		 * @p is uclamp boosted above @curr's minimum capacity, or when
+		 * the only idle candidate found so far is the prime CPU. Also
+		 * ensure an idle candidate actually fits @p and isn't
+		 * overloaded before discarding non-idle candidates.
+		 */
+		if (is_idle && !has_idle &&
+		    uc_min <= arch_scale_min_freq_capacity(cpu) &&
+		    !cass_prime_cpu(curr) &&
+		    fits_capacity(p_util, curr->cap_max) &&
+		    curr->eff_util <= curr->cap_max) {
+			/* Discard any previous non-idle candidate */
+			if (!best->exit_lat)
+				best = curr;
+			has_idle = true;
+		}
 
 		/* Clamp the utilization to the minimum performance threshold */
 		if (curr->util < uc_min)
