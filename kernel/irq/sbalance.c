@@ -52,6 +52,7 @@ struct bal_irq {
 	struct list_head move_node;
 	struct rcu_head rcu;
 	struct irq_desc *desc;
+	cpumask_t affinity;
 	unsigned int delta_nr;
 	unsigned int old_nr;
 	int sample_cpu;
@@ -111,6 +112,7 @@ static bool update_irq_data(struct bal_irq *bi)
 {
 	struct irq_desc *desc = bi->desc;
 	unsigned int nr;
+	bool movable;
 	int cpu;
 
 	/*
@@ -128,7 +130,15 @@ static bool update_irq_data(struct bal_irq *bi)
 	bi->delta_nr = cpu == bi->sample_cpu ? nr - bi->old_nr : 0;
 	bi->sample_cpu = cpu;
 	bi->old_nr = nr;
-	return bi->delta_nr != 0;
+	if (!bi->delta_nr)
+		return false;
+
+	raw_spin_lock_irq(&desc->lock);
+	movable = __irq_can_set_affinity(desc);
+	if (movable)
+		cpumask_copy(&bi->affinity, desc->irq_common_data.affinity);
+	raw_spin_unlock_irq(&desc->lock);
+	return movable;
 }
 
 static int move_irq_to_cpu(struct bal_irq *bi, int cpu)
@@ -137,9 +147,12 @@ static int move_irq_to_cpu(struct bal_irq *bi, int cpu)
 	int prev_cpu = bi->sample_cpu;
 	int ret = -EAGAIN;
 
-	/* Set the affinity if the IRQ is still assigned to the sampled CPU. */
+	/* Revalidate the sampled route and the requested affinity separately. */
 	raw_spin_lock_irq(&desc->lock);
-	if (cpumask_first(desc->irq_common_data.affinity) == bi->sample_cpu)
+	if (__irq_can_set_affinity(desc) &&
+	    READ_ONCE(desc->last_cpu) == bi->sample_cpu &&
+	    cpumask_equal(&bi->affinity, desc->irq_common_data.affinity) &&
+	    !cpumask_equal(desc->irq_common_data.affinity, cpumask_of(cpu)))
 		ret = irq_set_affinity_locked(&desc->irq_data, cpumask_of(cpu),
 					      false);
 
@@ -231,7 +244,7 @@ static void balance_irqs(void)
 	}
 
 	list_for_each_entry_rcu(bi, &bal_irq_list, node) {
-		if (!__irq_can_set_affinity(bi->desc) || !update_irq_data(bi))
+		if (!update_irq_data(bi))
 			continue;
 
 		/* Add this IRQ to its CPU's list of movable IRQs */
