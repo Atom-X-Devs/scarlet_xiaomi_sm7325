@@ -54,7 +54,7 @@ struct bal_irq {
 	struct irq_desc *desc;
 	unsigned int delta_nr;
 	unsigned int old_nr;
-	int prev_cpu;
+	int sample_cpu;
 };
 
 struct bal_domain {
@@ -78,7 +78,7 @@ void sbalance_desc_add(struct irq_desc *desc)
 	if (WARN_ON(!bi))
 		return;
 
-	*bi = (typeof(*bi)){ .desc = desc };
+	*bi = (typeof(*bi)){ .desc = desc, .sample_cpu = -1 };
 	spin_lock(&bal_irq_lock);
 	list_add_tail_rcu(&bi->node, &bal_irq_list);
 	spin_unlock(&bal_irq_lock);
@@ -107,11 +107,11 @@ static int bal_irq_move_node_cmp(void *priv, struct list_head *lhs_p, struct lis
 	return rhs->delta_nr - lhs->delta_nr;
 }
 
-/* Returns false if this IRQ should be totally ignored for this balancing run */
-static bool update_irq_data(struct bal_irq *bi, int *cpu)
+static bool update_irq_data(struct bal_irq *bi)
 {
 	struct irq_desc *desc = bi->desc;
 	unsigned int nr;
+	int cpu;
 
 	/*
 	 * Get the CPU which currently has this IRQ affined. Due to hardware and
@@ -119,52 +119,39 @@ static bool update_irq_data(struct bal_irq *bi, int *cpu)
 	 * actual affinity of the IRQ. Therefore, we check the last CPU that the
 	 * IRQ fired upon in order to determine its actual affinity.
 	 */
-	*cpu = READ_ONCE(desc->last_cpu);
-	if (*cpu >= nr_cpu_ids)
+	cpu = READ_ONCE(desc->last_cpu);
+	if (cpu >= nr_cpu_ids)
 		return false;
 
-	/*
-	 * Calculate the number of new interrupts from this IRQ. It is assumed
-	 * that the IRQ has been running on the same CPU since the last
-	 * balancing run. This might not hold true if the IRQ was moved by
-	 * someone else since the last balancing run, or if the CPU this IRQ was
-	 * previously running on has since gone offline.
-	 */
-	nr = *per_cpu_ptr(desc->kstat_irqs, *cpu);
-	if (nr <= bi->old_nr) {
-		bi->old_nr = nr;
-		return false;
-	}
-
-	/* Calculate the number of new interrupts on this CPU from this IRQ */
-	bi->delta_nr = nr - bi->old_nr;
+	/* Only counters from the same CPU form a delta, including at wrap. */
+	nr = READ_ONCE(*per_cpu_ptr(desc->kstat_irqs, cpu));
+	bi->delta_nr = cpu == bi->sample_cpu ? nr - bi->old_nr : 0;
+	bi->sample_cpu = cpu;
 	bi->old_nr = nr;
-	return true;
+	return bi->delta_nr != 0;
 }
 
 static int move_irq_to_cpu(struct bal_irq *bi, int cpu)
 {
 	struct irq_desc *desc = bi->desc;
-	int prev_cpu, ret;
+	int prev_cpu = bi->sample_cpu;
+	int ret = -EAGAIN;
 
-	/* Set the affinity if it wasn't changed since we looked at it */
+	/* Set the affinity if the IRQ is still assigned to the sampled CPU. */
 	raw_spin_lock_irq(&desc->lock);
-	prev_cpu = cpumask_first(desc->irq_common_data.affinity);
-	if (prev_cpu == bi->prev_cpu) {
+	if (cpumask_first(desc->irq_common_data.affinity) == bi->sample_cpu)
 		ret = irq_set_affinity_locked(&desc->irq_data, cpumask_of(cpu),
 					      false);
-	} else {
-		bi->prev_cpu = prev_cpu;
-		ret = -EINVAL;
+
+	if (!ret) {
+		bi->sample_cpu = cpu;
+		bi->old_nr = READ_ONCE(*per_cpu_ptr(desc->kstat_irqs, cpu));
 	}
 	raw_spin_unlock_irq(&desc->lock);
 
-	if (!ret) {
-		/* Update the old interrupt count using the new CPU */
-		bi->old_nr = *per_cpu_ptr(desc->kstat_irqs, cpu);
+	if (!ret)
 		pr_debug("Moved IRQ%d (CPU%d -> CPU%d)\n",
 			 irq_desc_get_irq(desc), prev_cpu, cpu);
-	}
 	return ret;
 }
 
@@ -244,21 +231,11 @@ static void balance_irqs(void)
 	}
 
 	list_for_each_entry_rcu(bi, &bal_irq_list, node) {
-		/* Consider this IRQ for balancing if it's movable */
-		if (!__irq_can_set_affinity(bi->desc))
+		if (!__irq_can_set_affinity(bi->desc) || !update_irq_data(bi))
 			continue;
-
-		if (!update_irq_data(bi, &cpu))
-			continue;
-
-		/* Ignore for this run if the IRQ isn't on the expected CPU */
-		if (cpu != bi->prev_cpu) {
-			bi->prev_cpu = cpu;
-			continue;
-		}
 
 		/* Add this IRQ to its CPU's list of movable IRQs */
-		bd = per_cpu_ptr(&balance_data, cpu);
+		bd = per_cpu_ptr(&balance_data, bi->sample_cpu);
 		list_add_tail(&bi->move_node, &bd->movable_irqs);
 	}
 
