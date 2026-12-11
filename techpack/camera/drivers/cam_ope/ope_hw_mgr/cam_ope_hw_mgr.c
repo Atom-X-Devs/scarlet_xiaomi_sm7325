@@ -3882,7 +3882,7 @@ static int cam_ope_mgr_create_wq(void)
 	int i;
 
 	rc = cam_req_mgr_workq_create("ope_command_queue", OPE_WORKQ_NUM_TASK,
-		&ope_hw_mgr->cmd_work, CRM_WORKQ_USAGE_NON_IRQ,
+		&ope_hw_mgr->cmd_work,
 		0, cam_req_mgr_process_ope_command_queue);
 	if (rc) {
 		CAM_ERR(CAM_OPE, "unable to create a command worker");
@@ -3890,7 +3890,7 @@ static int cam_ope_mgr_create_wq(void)
 	}
 
 	rc = cam_req_mgr_workq_create("ope_message_queue", OPE_WORKQ_NUM_TASK,
-		&ope_hw_mgr->msg_work, CRM_WORKQ_USAGE_IRQ, 0,
+		&ope_hw_mgr->msg_work, 0,
 		cam_req_mgr_process_ope_msg_queue);
 	if (rc) {
 		CAM_ERR(CAM_OPE, "unable to create a message worker");
@@ -3898,7 +3898,7 @@ static int cam_ope_mgr_create_wq(void)
 	}
 
 	rc = cam_req_mgr_workq_create("ope_timer_queue", OPE_WORKQ_NUM_TASK,
-		&ope_hw_mgr->timer_work, CRM_WORKQ_USAGE_IRQ, 0,
+		&ope_hw_mgr->timer_work, 0,
 		cam_req_mgr_process_ope_timer_queue);
 	if (rc) {
 		CAM_ERR(CAM_OPE, "unable to create a timer worker");
