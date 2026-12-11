@@ -335,7 +335,7 @@ try_next_heaviest:
 		 * measured using different counters.
 		 */
 		min_bd->intrs += bi->delta_nr;
-		max_bd->intrs -= min(bi->delta_nr, max_bd->intrs);
+		max_bd->intrs -= min_t(u64, bi->delta_nr, max_bd->intrs);
 		max_intrs = scale_intrs(max_bd->intrs, max_bd->cpu);
 
 		/* Recheck for the least-heavy CPU since it may have changed */
