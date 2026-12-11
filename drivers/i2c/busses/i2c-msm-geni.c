@@ -1455,6 +1455,13 @@ static const struct i2c_algorithm geni_i2c_algo = {
 	.functionality	= geni_i2c_func,
 };
 
+static void geni_i2c_clks_unprepare(void *data)
+{
+	struct geni_i2c_dev *gi2c = data;
+
+	se_geni_clks_unprepare(&gi2c->i2c_rsc);
+}
+
 static int geni_i2c_probe(struct platform_device *pdev)
 {
 	struct geni_i2c_dev *gi2c;
@@ -1541,6 +1548,24 @@ static int geni_i2c_probe(struct platform_device *pdev)
 			dev_err(gi2c->dev, "geni_se_resources_init\n");
 			return ret;
 		}
+
+		/*
+		 * Prepare the clocks once here. The transfer path runs under the
+		 * I2C adapter lock and preparing a clock there can call into the
+		 * regulator framework (clock vdd voting), which deadlocks against
+		 * regulator drivers that use I2C.
+		 */
+		ret = se_geni_clks_prepare(&gi2c->i2c_rsc);
+		if (ret) {
+			dev_err(gi2c->dev, "Failed to prepare SE clocks: %d\n",
+				ret);
+			return ret;
+		}
+
+		ret = devm_add_action_or_reset(&pdev->dev,
+					       geni_i2c_clks_unprepare, gi2c);
+		if (ret)
+			return ret;
 
 		gi2c->i2c_rsc.geni_pinctrl = devm_pinctrl_get(&pdev->dev);
 		if (IS_ERR_OR_NULL(gi2c->i2c_rsc.geni_pinctrl)) {

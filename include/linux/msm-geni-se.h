@@ -52,6 +52,8 @@ enum se_protocol_types {
  * @geni_gpi_sleep:	Handle to the sleep pinctrl state.
  * @num_clk_levels:	Number of valid clock levels in clk_perf_tbl.
  * @clk_perf_tbl:	Table of clock frequency input to Serial Engine clock.
+ * @clks_prepared:	The SE clocks are prepared once and only enabled/disabled
+			at runtime.
  */
 struct se_geni_rsc {
 	struct device *ctrl_dev;
@@ -75,6 +77,7 @@ struct se_geni_rsc {
 	unsigned int num_clk_levels;
 	unsigned long *clk_perf_tbl;
 	bool is_list_add;
+	bool clks_prepared;
 };
 
 #define PINCTRL_DEFAULT	"default"
@@ -637,6 +640,24 @@ int se_geni_clks_off(struct se_geni_rsc *rsc);
 int se_geni_clks_on(struct se_geni_rsc *rsc);
 
 /**
+ * se_geni_clks_prepare() - Prepare clocks associated with the serial engine
+ * @rsc:	Handle to resources associated with the serial engine.
+ *
+ * Prepares the SE clocks once so that the runtime on/off path only has to
+ * enable/disable them, avoiding clock framework prepare/regulator calls from
+ * within locking contexts such as the I2C adapter lock.
+ *
+ * Return:	0 on success, standard Linux error codes on failure/error.
+ */
+int se_geni_clks_prepare(struct se_geni_rsc *rsc);
+
+/**
+ * se_geni_clks_unprepare() - Unprepare clocks associated with the serial engine
+ * @rsc:	Handle to resources associated with the serial engine.
+ */
+void se_geni_clks_unprepare(struct se_geni_rsc *rsc);
+
+/**
  * se_geni_resources_off() - Turn off resources associated with the serial
  *                           engine
  * @rsc:	Handle to resources associated with the serial engine.
@@ -953,6 +974,15 @@ static inline int se_geni_clks_on(struct se_geni_rsc *rsc)
 static inline int se_geni_clks_off(struct se_geni_rsc *rsc)
 {
 	return -ENXIO;
+}
+
+static inline int se_geni_clks_prepare(struct se_geni_rsc *rsc)
+{
+	return -ENXIO;
+}
+
+static inline void se_geni_clks_unprepare(struct se_geni_rsc *rsc)
+{
 }
 
 static inline int se_geni_resources_on(struct se_geni_rsc *rsc)

@@ -798,6 +798,88 @@ static int geni_se_rmv_ab_ib(struct geni_se_device *geni_se_dev,
 }
 
 /**
+ * se_geni_clk_enable() - Enable a SE clock
+ * @clk:	Clock to enable.
+ * @prepared:	The clock was prepared ahead of time with se_geni_clks_prepare().
+ */
+static int se_geni_clk_enable(struct clk *clk, bool prepared)
+{
+	return prepared ? clk_enable(clk) : clk_prepare_enable(clk);
+}
+
+/**
+ * se_geni_clk_disable() - Disable a SE clock
+ * @clk:	Clock to disable.
+ * @prepared:	The clock was prepared ahead of time with se_geni_clks_prepare().
+ */
+static void se_geni_clk_disable(struct clk *clk, bool prepared)
+{
+	if (prepared)
+		clk_disable(clk);
+	else
+		clk_disable_unprepare(clk);
+}
+
+/**
+ * se_geni_clks_prepare() - Prepare clocks associated with the serial engine
+ * @rsc:	Handle to resources associated with the serial engine.
+ *
+ * Preparing a clock can vote on a regulator rail and take clock framework
+ * locks. Prepare the clocks once from the driver's probe path so the runtime
+ * enable/disable path never does it from an atomic or serialized context.
+ *
+ * Return:	0 on success, standard Linux error codes on failure/error.
+ */
+int se_geni_clks_prepare(struct se_geni_rsc *rsc)
+{
+	int ret;
+
+	if (unlikely(!rsc || !rsc->wrapper_dev))
+		return -EINVAL;
+
+	if (rsc->clks_prepared)
+		return 0;
+
+	ret = clk_prepare(rsc->m_ahb_clk);
+	if (ret)
+		return ret;
+
+	ret = clk_prepare(rsc->s_ahb_clk);
+	if (ret)
+		goto err_s_ahb;
+
+	ret = clk_prepare(rsc->se_clk);
+	if (ret)
+		goto err_se;
+
+	rsc->clks_prepared = true;
+	return 0;
+
+err_se:
+	clk_unprepare(rsc->s_ahb_clk);
+err_s_ahb:
+	clk_unprepare(rsc->m_ahb_clk);
+	return ret;
+}
+EXPORT_SYMBOL(se_geni_clks_prepare);
+
+/**
+ * se_geni_clks_unprepare() - Unprepare clocks associated with the serial engine
+ * @rsc:	Handle to resources associated with the serial engine.
+ */
+void se_geni_clks_unprepare(struct se_geni_rsc *rsc)
+{
+	if (!rsc || !rsc->clks_prepared)
+		return;
+
+	clk_unprepare(rsc->se_clk);
+	clk_unprepare(rsc->s_ahb_clk);
+	clk_unprepare(rsc->m_ahb_clk);
+	rsc->clks_prepared = false;
+}
+EXPORT_SYMBOL(se_geni_clks_unprepare);
+
+/**
  * se_geni_clks_off() - Turn off clocks associated with the serial
  *                      engine
  * @rsc:	Handle to resources associated with the serial engine.
@@ -816,9 +898,9 @@ int se_geni_clks_off(struct se_geni_rsc *rsc)
 	if (!geni_se_dev)
 		return -ENODEV;
 
-	clk_disable_unprepare(rsc->se_clk);
-	clk_disable_unprepare(rsc->s_ahb_clk);
-	clk_disable_unprepare(rsc->m_ahb_clk);
+	se_geni_clk_disable(rsc->se_clk, rsc->clks_prepared);
+	se_geni_clk_disable(rsc->s_ahb_clk, rsc->clks_prepared);
+	se_geni_clk_disable(rsc->m_ahb_clk, rsc->clks_prepared);
 
 	ret = geni_se_rmv_ab_ib(geni_se_dev, rsc);
 	if (ret)
@@ -985,23 +1067,23 @@ int se_geni_clks_on(struct se_geni_rsc *rsc)
 		return ret;
 	}
 
-	ret = clk_prepare_enable(rsc->m_ahb_clk);
+	ret = se_geni_clk_enable(rsc->m_ahb_clk, rsc->clks_prepared);
 	if (ret)
 		goto clks_on_err1;
 
-	ret = clk_prepare_enable(rsc->s_ahb_clk);
+	ret = se_geni_clk_enable(rsc->s_ahb_clk, rsc->clks_prepared);
 	if (ret)
 		goto clks_on_err2;
 
-	ret = clk_prepare_enable(rsc->se_clk);
+	ret = se_geni_clk_enable(rsc->se_clk, rsc->clks_prepared);
 	if (ret)
 		goto clks_on_err3;
 	return 0;
 
 clks_on_err3:
-	clk_disable_unprepare(rsc->s_ahb_clk);
+	se_geni_clk_disable(rsc->s_ahb_clk, rsc->clks_prepared);
 clks_on_err2:
-	clk_disable_unprepare(rsc->m_ahb_clk);
+	se_geni_clk_disable(rsc->m_ahb_clk, rsc->clks_prepared);
 clks_on_err1:
 	geni_se_rmv_ab_ib(geni_se_dev, rsc);
 	return ret;
