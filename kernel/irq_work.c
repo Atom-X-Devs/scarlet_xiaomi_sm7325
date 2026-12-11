@@ -149,9 +149,7 @@ void irq_work_single(void *arg)
 	 */
 	smp_mb();
 
-	lockdep_irq_work_enter(flags);
 	work->func(work);
-	lockdep_irq_work_exit(flags);
 
 	/*
 	 * Clear the BUSY bit, if set, and return to the free state if no-one
