@@ -10,6 +10,7 @@
 #include <linux/string.h>
 #include <linux/completion.h>
 #include <linux/slab.h>
+#include <linux/kref.h>
 #include <linux/of.h>
 #include <linux/err.h>
 #include <linux/uaccess.h>
@@ -67,10 +68,25 @@ struct service_notif_info {
 	int instance_id;
 	struct srcu_notifier_head service_notif_rcvr_list;
 	struct list_head list;
+	struct kref ref;
 	int curr_state;
 };
 static LIST_HEAD(service_list);
 static DEFINE_MUTEX(service_list_lock);
+/*
+ * Serializes state transitions and the client callbacks they trigger. It is
+ * deliberately never held while taking notif_add_lock or service_list_lock so
+ * a callback can call back into the registration paths without deadlocking.
+ */
+static DEFINE_MUTEX(notif_call_lock);
+
+static void service_notif_release(struct kref *ref)
+{
+	struct service_notif_info *service_notif = container_of(ref,
+				struct service_notif_info, ref);
+
+	kfree(service_notif);
+}
 
 struct ind_req_resp {
 	int transaction_id;
@@ -115,6 +131,7 @@ static struct service_notif_info *_find_service_info(const char *service_path)
 	mutex_lock(&service_list_lock);
 	list_for_each_entry(service_notif, &service_list, list)
 		if (!strcmp(service_notif->service_path, service_path)) {
+			kref_get(&service_notif->ref);
 			mutex_unlock(&service_list_lock);
 			return service_notif;
 		}
@@ -132,6 +149,7 @@ static int service_notif_queue_notification(struct service_notif_info
 	if (service_notif->curr_state == notif_type)
 		return 0;
 
+	service_notif->curr_state = notif_type;
 	ret = srcu_notifier_call_chain(&service_notif->service_notif_rcvr_list,
 							notif_type, info);
 	return ret;
@@ -152,22 +170,21 @@ static void send_ind_ack(struct work_struct *work)
 	service_notif = _find_service_info(data->service_path);
 	if (!service_notif)
 		goto out;
+
+	mutex_lock(&notif_call_lock);
 	if ((int)ind_info->curr_state < QMI_STATE_MIN_VAL ||
 		(int)ind_info->curr_state > QMI_STATE_MAX_VAL)
 		pr_err("Unexpected indication notification state %d\n",
 			ind_info->curr_state);
 	else {
-		mutex_lock(&notif_add_lock);
-		mutex_lock(&service_list_lock);
 		rc = service_notif_queue_notification(service_notif,
 			ind_info->curr_state, &state);
 		if (rc & NOTIFY_STOP_MASK)
 			pr_err("Notifier callback aborted for %s with error %d\n",
 				data->service_path, rc);
-		service_notif->curr_state = ind_info->curr_state;
-		mutex_unlock(&service_list_lock);
-		mutex_unlock(&notif_add_lock);
 	}
+	kref_put(&service_notif->ref, service_notif_release);
+	mutex_unlock(&notif_call_lock);
 
 	req.transaction_id = ind_info->transaction_id;
 	snprintf(req.service_name, ARRAY_SIZE(req.service_name), "%s",
@@ -336,61 +353,76 @@ static void new_server_work(struct work_struct *work)
 	struct service_notif_info *service_notif = NULL;
 	struct qmi_client_info *data = container_of(work,
 			struct qmi_client_info, new_server);
+	enum pd_subsys_state state = ROOT_PD_UP;
+	bool notify = false;
 	int rc = 0, curr_state = 0;
 
+	mutex_lock(&notif_call_lock);
 	mutex_lock(&notif_add_lock);
 	mutex_lock(&service_list_lock);
 	list_for_each_entry(service_notif, &service_list, list) {
 		if (service_notif->instance_id == data->instance_id && !strcmp
 			(service_notif->service_path, data->service_path)) {
-			enum pd_subsys_state state = ROOT_PD_UP;
-
 			rc = register_notif_listener(service_notif, data,
 								&curr_state);
 			if (rc < 0) {
 				pr_err("Notifier registration failed for %s rc:%d\n",
 					service_notif->service_path, rc);
 			} else {
-				rc = service_notif_queue_notification(
-					service_notif, curr_state, &state);
-				if (rc & NOTIFY_STOP_MASK)
-					pr_err("Notifier callback aborted for %s error:%d\n",
-					service_notif->service_path, rc);
-				service_notif->curr_state = curr_state;
+				kref_get(&service_notif->ref);
+				notify = true;
 			}
+			break;
 		}
 	}
 	mutex_unlock(&service_list_lock);
 	mutex_unlock(&notif_add_lock);
+
+	if (notify) {
+		rc = service_notif_queue_notification(service_notif,
+				curr_state, &state);
+		if (rc & NOTIFY_STOP_MASK)
+			pr_err("Notifier callback aborted for %s error:%d\n",
+					service_notif->service_path, rc);
+		kref_put(&service_notif->ref, service_notif_release);
+	}
+	mutex_unlock(&notif_call_lock);
 }
 
 static void root_service_service_exit(struct qmi_client_info *data,
 					enum pd_subsys_state state)
 {
 	struct service_notif_info *service_notif = NULL;
+	bool notify = false;
 	int rc;
 
 	/*
 	 * Send service down notifications to all clients
 	 * of registered for notifications for that service.
 	 */
+	mutex_lock(&notif_call_lock);
 	mutex_lock(&notif_add_lock);
 	mutex_lock(&service_list_lock);
 	list_for_each_entry(service_notif, &service_list, list) {
 		if (service_notif->instance_id == data->instance_id && !strcmp
 			(data->service_path, service_notif->service_path)) {
-			rc = service_notif_queue_notification(service_notif,
-					SERVREG_NOTIF_SERVICE_STATE_DOWN_V01,
-					&state);
-			if (rc & NOTIFY_STOP_MASK)
-				pr_err("Notifier callback aborted for %s with error %d\n",
-					service_notif->service_path, rc);
-			service_notif->curr_state =
-					SERVREG_NOTIF_SERVICE_STATE_DOWN_V01;
+			kref_get(&service_notif->ref);
+			notify = true;
+			break;
 		}
 	}
 	mutex_unlock(&service_list_lock);
 	mutex_unlock(&notif_add_lock);
+
+	if (notify) {
+		rc = service_notif_queue_notification(service_notif,
+				SERVREG_NOTIF_SERVICE_STATE_DOWN_V01, &state);
+		if (rc & NOTIFY_STOP_MASK)
+			pr_err("Notifier callback aborted for %s with error %d\n",
+				service_notif->service_path, rc);
+		kref_put(&service_notif->ref, service_notif_release);
+	}
+	mutex_unlock(&notif_call_lock);
 }
 
 static int ssr_event_notify(struct notifier_block *this,
@@ -466,6 +498,7 @@ static void *add_service_notif(const char *service_path, int instance_id,
 	service_notif = kzalloc(sizeof(struct service_notif_info), GFP_KERNEL);
 	if (!service_notif)
 		return ERR_PTR(-ENOMEM);
+	kref_init(&service_notif->ref);
 
 	strlcpy(service_notif->service_path, service_path,
 		ARRAY_SIZE(service_notif->service_path));
@@ -670,6 +703,7 @@ void *service_notif_register_notifier(const char *service_path, int instance_id,
 				struct notifier_block *nb, int *curr_state)
 {
 	struct service_notif_info *service_notif;
+	bool had_ref = false;
 	int ret = 0;
 
 	if (!service_path || !instance_id || !nb)
@@ -677,7 +711,9 @@ void *service_notif_register_notifier(const char *service_path, int instance_id,
 
 	mutex_lock(&notif_add_lock);
 	service_notif = _find_service_info(service_path);
-	if (!service_notif) {
+	if (service_notif) {
+		had_ref = true;
+	} else {
 		service_notif = (struct service_notif_info *)add_service_notif(
 								service_path,
 								instance_id,
@@ -689,6 +725,8 @@ void *service_notif_register_notifier(const char *service_path, int instance_id,
 	ret = srcu_notifier_chain_register(
 				&service_notif->service_notif_rcvr_list, nb);
 	*curr_state = service_notif->curr_state;
+	if (had_ref)
+		kref_put(&service_notif->ref, service_notif_release);
 	if (ret < 0)
 		service_notif = ERR_PTR(ret);
 exit:
@@ -703,7 +741,7 @@ static void remove_service_notif(struct service_notif_info *service_notif)
 	list_del(&service_notif->list);
 	mutex_unlock(&service_list_lock);
 
-	kfree(service_notif);
+	kref_put(&service_notif->ref, service_notif_release);
 }
 
 /* service_notif_unregister_notifier() - Unregister a notifier for a service.
