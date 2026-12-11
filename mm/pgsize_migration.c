@@ -282,14 +282,6 @@ void madvise_vma_pad_pages(struct vm_area_struct *vma,
 	if (start <= vma->vm_start || end != vma->vm_end)
 		return;
 
-	/*
-	 * The only valid usecase is for madvising MAP_PRIVATE ELF mappings.
-	 */
-	if (vma->vm_flags & VM_SHARED) {
-		pgmigration_err("Invalid attempt to madvise padding on MAP_SHARED vma");
-		return;
-	}
-
 	nr_pad_pages = (end - start) >> PAGE_SHIFT;
 
 	if (!nr_pad_pages || nr_pad_pages > VM_TOTAL_PAD_PAGES)
@@ -306,6 +298,14 @@ void madvise_vma_pad_pages(struct vm_area_struct *vma,
 	/* Only bionic's dynamic linker needs to hint padding pages. */
 	if (!linker_ctx())
 		return;
+
+	/*
+	 * The only valid usecase is for madvising MAP_PRIVATE ELF mappings.
+	 */
+	if (vma->vm_flags & VM_SHARED) {
+		pgmigration_err("Invalid attempt to madvise padding on MAP_SHARED vma");
+		return;
+	}
 
 	vma_set_pad_pages(vma, nr_pad_pages);
 }
