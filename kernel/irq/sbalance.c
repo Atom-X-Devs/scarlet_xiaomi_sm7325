@@ -30,6 +30,7 @@
 #include <linux/freezer.h>
 #include <linux/irq.h>
 #include <linux/list_sort.h>
+#include <linux/math64.h>
 #include <linux/sched/cputime.h>
 #include "../sched/sched.h"
 #include "internals.h"
@@ -53,15 +54,17 @@ struct bal_irq {
 	struct rcu_head rcu;
 	struct irq_desc *desc;
 	cpumask_t affinity;
+	cpumask_t failed_cpus;
 	unsigned int delta_nr;
 	unsigned int old_nr;
 	int sample_cpu;
+	int failed_from;
 };
 
 struct bal_domain {
 	struct list_head movable_irqs;
 	unsigned long old_total;
-	unsigned int intrs;
+	u64 intrs;
 	int cpu;
 };
 
@@ -79,7 +82,11 @@ void sbalance_desc_add(struct irq_desc *desc)
 	if (WARN_ON(!bi))
 		return;
 
-	*bi = (typeof(*bi)){ .desc = desc, .sample_cpu = -1 };
+	*bi = (typeof(*bi)){
+		.desc = desc,
+		.sample_cpu = -1,
+		.failed_from = -1,
+	};
 	spin_lock(&bal_irq_lock);
 	list_add_tail_rcu(&bi->node, &bal_irq_list);
 	spin_unlock(&bal_irq_lock);
@@ -118,8 +125,8 @@ static bool irq_is_movable(struct irq_desc *desc)
 static bool update_irq_data(struct bal_irq *bi)
 {
 	struct irq_desc *desc = bi->desc;
+	bool same_cpu, same_mask, movable;
 	unsigned int nr;
-	bool movable;
 	int cpu;
 
 	/*
@@ -132,20 +139,49 @@ static bool update_irq_data(struct bal_irq *bi)
 	if (cpu >= nr_cpu_ids)
 		return false;
 
-	/* Only counters from the same CPU form a delta, including at wrap. */
-	nr = READ_ONCE(*per_cpu_ptr(desc->kstat_irqs, cpu));
-	bi->delta_nr = cpu == bi->sample_cpu ? nr - bi->old_nr : 0;
-	bi->sample_cpu = cpu;
-	bi->old_nr = nr;
-	if (!bi->delta_nr)
-		return false;
+	if (bi->failed_from >= 0 && bi->failed_from != cpu) {
+		cpumask_clear(&bi->failed_cpus);
+		bi->failed_from = -1;
+	}
 
+	/* Only counters from the same CPU form a delta, including at wrap. */
+	same_cpu = cpu == bi->sample_cpu;
 	raw_spin_lock_irq(&desc->lock);
 	movable = irq_is_movable(desc);
-	if (movable)
+	if (movable) {
+		same_mask = cpumask_equal(&bi->affinity,
+					  desc->irq_common_data.affinity);
 		cpumask_copy(&bi->affinity, desc->irq_common_data.affinity);
+	} else {
+		same_mask = false;
+		cpumask_clear(&bi->affinity);
+	}
+	nr = READ_ONCE(*per_cpu_ptr(desc->kstat_irqs, cpu));
 	raw_spin_unlock_irq(&desc->lock);
-	return movable;
+
+	bi->delta_nr = same_cpu ? nr - bi->old_nr : 0;
+	bi->sample_cpu = cpu;
+	bi->old_nr = nr;
+	if (!movable)
+		return false;
+
+	if (cpumask_test_cpu(cpu, &bi->affinity)) {
+		cpumask_clear(&bi->failed_cpus);
+		bi->failed_from = -1;
+		return bi->delta_nr != 0;
+	}
+
+	if (cpumask_weight(&bi->affinity) == 1) {
+		if (!same_cpu || !same_mask || !bi->delta_nr) {
+			bi->delta_nr = 0;
+			return false;
+		}
+		bi->failed_from = cpu;
+		cpumask_or(&bi->failed_cpus, &bi->failed_cpus, &bi->affinity);
+		return true;
+	}
+
+	return bi->delta_nr != 0;
 }
 
 static int move_irq_to_cpu(struct bal_irq *bi, int cpu)
@@ -175,17 +211,50 @@ static int move_irq_to_cpu(struct bal_irq *bi, int cpu)
 	return ret;
 }
 
-static unsigned int scale_intrs(unsigned int intrs, int cpu)
+static u64 scale_intrs(u64 intrs, int cpu)
 {
 	/* Scale the number of interrupts to this CPU's current capacity */
-	return intrs * SCHED_CAPACITY_SCALE / per_cpu(cpu_cap, cpu);
+	return div_u64(intrs * SCHED_CAPACITY_SCALE, per_cpu(cpu_cap, cpu));
+}
+
+static struct bal_domain *find_irq_target(const cpumask_t *mask,
+					  struct bal_domain *min_bd,
+					  const struct bal_irq *bi,
+					  u64 max_intrs)
+{
+	struct bal_domain *bd, *best = NULL;
+	u64 best_intrs = max_intrs;
+	u64 intrs;
+	int cpu;
+
+	if (!cpumask_test_cpu(min_bd->cpu, &bi->failed_cpus) &&
+	    scale_intrs(min_bd->intrs + bi->delta_nr, min_bd->cpu) < max_intrs)
+		return min_bd;
+
+	/* Another CPU may fit this IRQ or accept its affinity change. */
+	for_each_cpu_andnot(cpu, mask, &cpu_exclude_mask) {
+		if (cpumask_test_cpu(cpu, &bi->failed_cpus))
+			continue;
+
+		bd = per_cpu_ptr(&balance_data, cpu);
+		intrs = scale_intrs(bd->intrs, cpu);
+		if (intrs >= max_intrs || max_intrs - intrs < IRQ_SCALED_THRESH)
+			continue;
+
+		intrs = scale_intrs(bd->intrs + bi->delta_nr, cpu);
+		if (intrs < best_intrs) {
+			best_intrs = intrs;
+			best = bd;
+		}
+	}
+	return best;
 }
 
 /* Returns true if IRQ balancing should stop */
-static bool find_min_bd(const cpumask_t *mask, unsigned int max_intrs,
+static bool find_min_bd(const cpumask_t *mask, u64 max_intrs,
 			struct bal_domain **min_bd)
 {
-	unsigned int intrs, min_intrs = UINT_MAX;
+	u64 intrs, min_intrs = U64_MAX;
 	struct bal_domain *bd;
 	int cpu;
 
@@ -209,7 +278,7 @@ static bool find_min_bd(const cpumask_t *mask, unsigned int max_intrs,
 	}
 
 	/* No CPUs available to move IRQs onto */
-	if (min_intrs == UINT_MAX)
+	if (min_intrs == U64_MAX)
 		return true;
 
 	/* Don't balance if IRQs are already balanced evenly enough */
@@ -220,7 +289,7 @@ static void balance_irqs(void)
 {
 	static cpumask_t cpus;
 	struct bal_domain *bd, *max_bd, *min_bd;
-	unsigned int intrs, max_intrs;
+	u64 intrs, max_intrs;
 	bool moved_irq = false;
 	struct bal_irq *bi;
 	int cpu;
@@ -300,13 +369,14 @@ try_next_heaviest:
 
 	/* Push IRQs away from the heaviest CPU to the least-heavy CPUs */
 	list_for_each_entry(bi, &max_bd->movable_irqs, move_node) {
-		/* Skip this IRQ if it would just overload the target CPU */
-		intrs = scale_intrs(min_bd->intrs + bi->delta_nr, min_bd->cpu);
-		if (intrs >= max_intrs)
+		struct bal_domain *target;
+
+		target = find_irq_target(&cpus, min_bd, bi, max_intrs);
+		if (!target)
 			continue;
 
 		/* Try to migrate this IRQ, or skip it if migration fails */
-		if (move_irq_to_cpu(bi, min_bd->cpu))
+		if (move_irq_to_cpu(bi, target->cpu))
 			continue;
 
 		/* Keep track of whether or not any IRQs are moved */
@@ -318,7 +388,7 @@ try_next_heaviest:
 		 * the sum of new interrupts counted for each IRQ, since they're
 		 * measured using different counters.
 		 */
-		min_bd->intrs += bi->delta_nr;
+		target->intrs += bi->delta_nr;
 		max_bd->intrs -= min(bi->delta_nr, max_bd->intrs);
 		max_intrs = scale_intrs(max_bd->intrs, max_bd->cpu);
 
