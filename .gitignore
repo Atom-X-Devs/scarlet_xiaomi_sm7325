@@ -161,3 +161,6 @@ arch/arm/boot/dts/vendor
 
 # build log
 log.txt
+
+# LLM tools
+graphify-out
