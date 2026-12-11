@@ -1304,7 +1304,6 @@ static int memlat_cpu_grp_probe(struct platform_device *pdev)
 	}
 
 	if (!lpm_hp_notifier_registered) {
-		get_online_cpus();
 		ret = memlat_event_cpu_hp_init();
 		if (ret < 0) {
 			dev_err(dev, "failed to register to hp\n");
@@ -1312,7 +1311,6 @@ static int memlat_cpu_grp_probe(struct platform_device *pdev)
 		}
 		cpu_pm_register_notifier(&memlat_event_idle_nb);
 		lpm_hp_notifier_registered = true;
-		put_online_cpus();
 	}
 
 	ret = setup_common_pmu_events(cpu_grp, &cpu_grp->cpus, false);
