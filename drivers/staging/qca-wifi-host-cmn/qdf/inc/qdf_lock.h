@@ -259,16 +259,13 @@ QDF_STATUS qdf_mutex_destroy(qdf_mutex_t *lock);
  * @lock: spinlock object pointer
  * Return: none
  */
-static inline void qdf_spinlock_create(qdf_spinlock_t *lock, const char *func,
-				       int line)
-{
-	__qdf_spinlock_create(&lock->lock);
-
-	/* spinlock stats create relies on the spinlock working allread */
-	qdf_lock_stats_create(&lock->stats, func, line);
-}
-
-#define qdf_spinlock_create(x) qdf_spinlock_create(x, __func__, __LINE__)
+#define qdf_spinlock_create(x)						\
+do {									\
+	qdf_spinlock_t *__qdf_lock = (x);				\
+	__qdf_spinlock_create(&__qdf_lock->lock);			\
+	/* spinlock stats create relies on the spinlock working allread */ \
+	qdf_lock_stats_create(&__qdf_lock->stats, __func__, __LINE__);	\
+} while (0)
 
 /**
  * qdf_spinlock_destroy - Delete a spinlock
