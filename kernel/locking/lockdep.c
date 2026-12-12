@@ -3294,7 +3294,7 @@ valid_state(struct task_struct *curr, struct held_lock *this,
 /*
  * print irq inversion bug:
  */
-static void
+static int
 print_irq_inversion_bug(struct task_struct *curr,
 			struct lock_list *root, struct lock_list *other,
 			struct held_lock *this, int forwards,
@@ -3304,8 +3304,12 @@ print_irq_inversion_bug(struct task_struct *curr,
 	struct lock_list *middle = NULL;
 	int depth;
 
-	if (!debug_locks_off_graph_unlock() || debug_locks_silent)
-		return;
+	if (debug_locks_silent) {
+		debug_locks_off_graph_unlock();
+		return 0;
+	}
+
+	lockdep_unlock();
 
 	pr_warn("\n");
 	pr_warn("========================================================\n");
@@ -3346,12 +3350,14 @@ print_irq_inversion_bug(struct task_struct *curr,
 
 	pr_warn("\nthe shortest dependencies between 2nd lock and 1st lock:\n");
 	root->trace = save_trace();
-	if (!root->trace)
-		return;
-	print_shortest_lock_dependencies(other, root);
+	if (root->trace) {
+		print_shortest_lock_dependencies(other, root);
 
-	pr_warn("\nstack backtrace:\n");
-	dump_stack();
+		pr_warn("\nstack backtrace:\n");
+		dump_stack();
+	}
+
+	return graph_lock();
 }
 
 /*
@@ -3376,9 +3382,10 @@ check_usage_forwards(struct task_struct *curr, struct held_lock *this,
 	if (ret == 1)
 		return ret;
 
-	print_irq_inversion_bug(curr, &root, target_entry,
-				this, 1, irqclass);
-	return 0;
+	if (!print_irq_inversion_bug(curr, &root, target_entry,
+				     this, 1, irqclass))
+		return 0;
+	return 1;
 }
 
 /*
@@ -3403,9 +3410,10 @@ check_usage_backwards(struct task_struct *curr, struct held_lock *this,
 	if (ret == 1)
 		return ret;
 
-	print_irq_inversion_bug(curr, &root, target_entry,
-				this, 0, irqclass);
-	return 0;
+	if (!print_irq_inversion_bug(curr, &root, target_entry,
+				     this, 0, irqclass))
+		return 0;
+	return 1;
 }
 
 void print_irqtrace_events(struct task_struct *curr)
