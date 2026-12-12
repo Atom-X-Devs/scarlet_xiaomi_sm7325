@@ -15,7 +15,9 @@
 
 #if __has_feature(address_sanitizer) || __has_feature(hwaddress_sanitizer)
 /* emulate gcc's __SANITIZE_ADDRESS__ flag */
+#ifndef __SANITIZE_ADDRESS__
 #define __SANITIZE_ADDRESS__
+#endif
 #define __no_sanitize_address \
 		__attribute__((no_sanitize("address", "hwaddress")))
 #else
