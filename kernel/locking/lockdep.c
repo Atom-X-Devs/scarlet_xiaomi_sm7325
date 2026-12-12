@@ -1668,22 +1668,33 @@ static inline int class_equal(struct lock_list *entry, void *data)
 	return entry->class == data;
 }
 
-static noinline void print_circular_bug(struct lock_list *this,
-					struct lock_list *target,
-					struct held_lock *check_src,
-					struct held_lock *check_tgt)
+static noinline int print_circular_bug(struct lock_list *this,
+				       struct lock_list *target,
+				       struct held_lock *check_src,
+				       struct held_lock *check_tgt)
 {
 	struct task_struct *curr = current;
 	struct lock_list *parent;
 	struct lock_list *first_parent;
 	int depth;
 
-	if (!debug_locks_off_graph_unlock() || debug_locks_silent)
-		return;
+	if (debug_locks_silent) {
+		debug_locks_off_graph_unlock();
+		return 0;
+	}
 
 	this->trace = save_trace();
-	if (!this->trace)
-		return;
+	if (!this->trace) {
+		lockdep_unlock();
+		return 0;
+	}
+
+	/*
+	 * Drop the graph lock while printing, then take it back so the
+	 * caller can record the acquisition without the cyclic edge. Keep
+	 * lock debugging enabled instead of stopping after the first bug.
+	 */
+	lockdep_unlock();
 
 	depth = get_lock_depth(target);
 
@@ -1705,6 +1716,8 @@ static noinline void print_circular_bug(struct lock_list *this,
 
 	printk("\nstack backtrace:\n");
 	dump_stack();
+
+	return graph_lock();
 }
 
 static noinline void print_bfs_bug(int ret)
@@ -1826,9 +1839,12 @@ check_noncircular(struct held_lock *src, struct held_lock *target,
 			 * should not do bad things.
 			 */
 			*trace = save_trace();
+			if (!*trace)
+				return 0;
 		}
 
-		print_circular_bug(&src_entry, target_entry, src, target);
+		if (print_circular_bug(&src_entry, target_entry, src, target))
+			return -1;
 	}
 
 	return ret;
@@ -2612,6 +2628,12 @@ check_prev_add(struct task_struct *curr, struct held_lock *prev,
 	 * in the graph whose neighbours are to be checked.
 	 */
 	ret = check_noncircular(next, prev, trace);
+	/*
+	 * -1 means the cycle was reported and the lock debugging is still
+	 * enabled: record this acquisition, but do not add the cyclic edge.
+	 */
+	if (unlikely(ret < 0))
+		return 1;
 	if (unlikely(ret <= 0))
 		return 0;
 
