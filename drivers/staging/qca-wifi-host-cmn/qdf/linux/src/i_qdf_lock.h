@@ -182,12 +182,13 @@ static inline int __qdf_semaphore_acquire_timeout(struct semaphore *m,
  *
  * Return: QDF_STATUS_SUCCESS
  */
-static inline QDF_STATUS __qdf_spinlock_create(__qdf_spinlock_t *lock)
-{
-	spin_lock_init(&lock->spinlock);
-	lock->flags = 0;
-	return QDF_STATUS_SUCCESS;
-}
+#define __qdf_spinlock_create(lock)			\
+({							\
+	__qdf_spinlock_t *__qdf_spinlock = (lock);	\
+	spin_lock_init(&__qdf_spinlock->spinlock);	\
+	__qdf_spinlock->flags = 0;			\
+	QDF_STATUS_SUCCESS;				\
+})
 
 #define __qdf_spinlock_destroy(lock)
 
