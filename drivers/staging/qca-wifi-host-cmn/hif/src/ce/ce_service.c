@@ -958,12 +958,12 @@ more_completions:
 				(CE_state, &CE_context, &transfer_context,
 				&buf, &nbytes, &id, &flags) ==
 				QDF_STATUS_SUCCESS) {
-			qdf_spin_unlock(&CE_state->ce_index_lock);
+			qdf_spin_unlock_bh(&CE_state->ce_index_lock);
 			CE_state->recv_cb((struct CE_handle *)CE_state,
 					  CE_context, transfer_context, buf,
 					  nbytes, id, flags);
 
-			qdf_spin_lock(&CE_state->ce_index_lock);
+			qdf_spin_lock_bh(&CE_state->ce_index_lock);
 			/*
 			 * EV #112693 -
 			 * [Peregrine][ES1][WB342][Win8x86][Performance]
@@ -1008,12 +1008,12 @@ more_completions:
 
 			if (CE_id != CE_HTT_H2T_MSG ||
 			    QDF_IS_EPPING_ENABLED(mode)) {
-				qdf_spin_unlock(&CE_state->ce_index_lock);
+				qdf_spin_unlock_bh(&CE_state->ce_index_lock);
 				CE_state->send_cb((struct CE_handle *)CE_state,
 						  CE_context, transfer_context,
 						  buf, nbytes, id, sw_idx,
 						  hw_idx, toeplitz_hash_result);
-				qdf_spin_lock(&CE_state->ce_index_lock);
+				qdf_spin_lock_bh(&CE_state->ce_index_lock);
 			} else {
 				struct HIF_CE_pipe_info *pipe_info =
 					(struct HIF_CE_pipe_info *)CE_context;
@@ -1031,12 +1031,12 @@ more_completions:
 			  &transfer_context, &buf, &nbytes,
 			  &id, &sw_idx, &hw_idx,
 			  &toeplitz_hash_result) == QDF_STATUS_SUCCESS) {
-			qdf_spin_unlock(&CE_state->ce_index_lock);
+			qdf_spin_unlock_bh(&CE_state->ce_index_lock);
 			CE_state->send_cb((struct CE_handle *)CE_state,
 				  CE_context, transfer_context, buf,
 				  nbytes, id, sw_idx, hw_idx,
 				  toeplitz_hash_result);
-			qdf_spin_lock(&CE_state->ce_index_lock);
+			qdf_spin_lock_bh(&CE_state->ce_index_lock);
 		}
 #endif /*ATH_11AC_TXCOMPACT */
 	}
@@ -1046,11 +1046,11 @@ more_watermarks:
 		if (CE_state->watermark_cb &&
 				hif_state->ce_services->watermark_int(CE_state,
 					&flags)) {
-			qdf_spin_unlock(&CE_state->ce_index_lock);
+			qdf_spin_unlock_bh(&CE_state->ce_index_lock);
 			/* Convert HW IS bits to software flags */
 			CE_state->watermark_cb((struct CE_handle *)CE_state,
 					CE_state->wm_context, flags);
-			qdf_spin_lock(&CE_state->ce_index_lock);
+			qdf_spin_lock_bh(&CE_state->ce_index_lock);
 		}
 	}
 
@@ -1154,11 +1154,11 @@ int ce_per_engine_service(struct hif_softc *scn, unsigned int CE_id)
 		hif_get_ce_service_max_yield_time(
 			(struct hif_opaque_softc *)scn);
 
-	qdf_spin_lock(&CE_state->ce_index_lock);
+	qdf_spin_lock_bh(&CE_state->ce_index_lock);
 
 	CE_state->service(scn, CE_id);
 
-	qdf_spin_unlock(&CE_state->ce_index_lock);
+	qdf_spin_unlock_bh(&CE_state->ce_index_lock);
 
 	if (Q_TARGET_ACCESS_END(scn) < 0)
 		hif_err("<--[premature rc=%d]", CE_state->receive_count);
