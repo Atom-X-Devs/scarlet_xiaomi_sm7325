@@ -499,8 +499,8 @@ int dfc_qmap_client_init(void *port, int index, struct svc_info *psvc,
 	if (!port || !qmi)
 		return -EINVAL;
 
-	/* Prevent double init */
-	data = rcu_dereference(qmap_dfc_data);
+	/* Prevent double init; only the pointer value is needed here */
+	data = rcu_access_pointer(qmap_dfc_data);
 	if (data)
 		return -EINVAL;
 
