@@ -594,9 +594,49 @@ void icc_set_tag(struct icc_path *path, u32 tag)
 }
 EXPORT_SYMBOL_GPL(icc_set_tag);
 
+static int icc_set_bw_locked(struct icc_path *path, u32 avg_bw, u32 peak_bw,
+			     bool enabled)
+{
+	bool old_enabled = path->reqs[0].enabled;
+	u32 old_avg = path->reqs[0].avg_bw;
+	u32 old_peak = path->reqs[0].peak_bw;
+	struct icc_node *node;
+	size_t i;
+	int ret;
+
+	for (i = 0; i < path->num_nodes; i++) {
+		node = path->reqs[i].node;
+
+		/* update the consumer request for this path */
+		path->reqs[i].avg_bw = avg_bw;
+		path->reqs[i].peak_bw = peak_bw;
+		path->reqs[i].enabled = enabled;
+
+		aggregate_requests(node);
+		trace_icc_set_bw(path, node, i, avg_bw, peak_bw);
+	}
+
+	ret = apply_constraints(path);
+	if (ret) {
+		pr_debug("interconnect: error applying constraints (%d)\n",
+			 ret);
+
+		for (i = 0; i < path->num_nodes; i++) {
+			node = path->reqs[i].node;
+			path->reqs[i].avg_bw = old_avg;
+			path->reqs[i].peak_bw = old_peak;
+			path->reqs[i].enabled = old_enabled;
+			aggregate_requests(node);
+		}
+		apply_constraints(path);
+	}
+
+return ret;
+}
+
 /**
  * icc_set_bw() - set bandwidth constraints on an interconnect path
- * @path: reference to the path returned by icc_get()
+ * @path: interconnect path
  * @avg_bw: average bandwidth in kilobytes per second
  * @peak_bw: peak bandwidth in kilobytes per second
  *
@@ -611,9 +651,6 @@ EXPORT_SYMBOL_GPL(icc_set_tag);
  */
 int icc_set_bw(struct icc_path *path, u32 avg_bw, u32 peak_bw)
 {
-	struct icc_node *node;
-	u32 old_avg, old_peak;
-	size_t i;
 	int ret;
 
 	if (!path)
@@ -623,37 +660,7 @@ int icc_set_bw(struct icc_path *path, u32 avg_bw, u32 peak_bw)
 		return -EINVAL;
 
 	mutex_lock(&icc_bw_lock);
-
-	old_avg = path->reqs[0].avg_bw;
-	old_peak = path->reqs[0].peak_bw;
-
-	for (i = 0; i < path->num_nodes; i++) {
-		node = path->reqs[i].node;
-
-		/* update the consumer request for this path */
-		path->reqs[i].avg_bw = avg_bw;
-		path->reqs[i].peak_bw = peak_bw;
-
-		/* aggregate requests for this node */
-		aggregate_requests(node);
-
-		trace_icc_set_bw(path, node, i, avg_bw, peak_bw);
-	}
-
-	ret = apply_constraints(path);
-	if (ret) {
-		pr_debug("interconnect: error applying constraints (%d)\n",
-			 ret);
-
-		for (i = 0; i < path->num_nodes; i++) {
-			node = path->reqs[i].node;
-			path->reqs[i].avg_bw = old_avg;
-			path->reqs[i].peak_bw = old_peak;
-			aggregate_requests(node);
-		}
-		apply_constraints(path);
-	}
-
+	ret = icc_set_bw_locked(path, avg_bw, peak_bw, path->reqs[0].enabled);
 	mutex_unlock(&icc_bw_lock);
 
 	trace_icc_set_bw_end(path, ret);
@@ -664,7 +671,7 @@ EXPORT_SYMBOL_GPL(icc_set_bw);
 
 static int __icc_enable(struct icc_path *path, bool enable)
 {
-	int i;
+	int ret;
 
 	if (!path)
 		return 0;
@@ -672,15 +679,14 @@ static int __icc_enable(struct icc_path *path, bool enable)
 	if (WARN_ON(IS_ERR(path) || !path->num_nodes))
 		return -EINVAL;
 
-	mutex_lock(&icc_lock);
+	mutex_lock(&icc_bw_lock);
+	ret = icc_set_bw_locked(path, path->reqs[0].avg_bw,
+				path->reqs[0].peak_bw, enable);
+	mutex_unlock(&icc_bw_lock);
 
-	for (i = 0; i < path->num_nodes; i++)
-		path->reqs[i].enabled = enable;
+	trace_icc_set_bw_end(path, ret);
 
-	mutex_unlock(&icc_lock);
-
-	return icc_set_bw(path, path->reqs[0].avg_bw,
-			  path->reqs[0].peak_bw);
+	return ret;
 }
 
 int icc_enable(struct icc_path *path)
