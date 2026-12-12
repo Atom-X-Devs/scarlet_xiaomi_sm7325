@@ -2499,12 +2499,16 @@ print_deadlock_scenario(struct held_lock *nxt, struct held_lock *prv)
 	printk(" May be due to missing lock nesting notation\n\n");
 }
 
-static void
+static int
 print_deadlock_bug(struct task_struct *curr, struct held_lock *prev,
 		   struct held_lock *next)
 {
-	if (!debug_locks_off_graph_unlock() || debug_locks_silent)
-		return;
+	if (debug_locks_silent) {
+		debug_locks_off_graph_unlock();
+		return 0;
+	}
+
+	lockdep_unlock();
 
 	pr_warn("\n");
 	pr_warn("============================================\n");
@@ -2523,6 +2527,8 @@ print_deadlock_bug(struct task_struct *curr, struct held_lock *prev,
 
 	pr_warn("\nstack backtrace:\n");
 	dump_stack();
+
+	return graph_lock();
 }
 
 /*
@@ -2531,7 +2537,8 @@ print_deadlock_bug(struct task_struct *curr, struct held_lock *prev,
  * (Note that this has to be done separately, because the graph cannot
  * detect such classes of deadlocks.)
  *
- * Returns: 0 on deadlock detected, 1 on OK, 2 on recursive read
+ * Returns: 0 on deadlock detected, 1 on OK, 2 on recursive read, 3 on
+ * deadlock reported with lock debugging still enabled
  */
 static int
 check_deadlock(struct task_struct *curr, struct held_lock *next)
@@ -2563,7 +2570,8 @@ check_deadlock(struct task_struct *curr, struct held_lock *next)
 		if (nest)
 			return 2;
 
-		print_deadlock_bug(curr, prev, next);
+		if (print_deadlock_bug(curr, prev, next))
+			return 3;
 		return 0;
 	}
 	return 1;
@@ -3127,7 +3135,7 @@ static int validate_chain(struct task_struct *curr,
 		 * Add dependency only if this lock is not the head
 		 * of the chain, and if it's not a secondary read-lock:
 		 */
-		if (!chain_head && ret != 2) {
+		if (!chain_head && ret != 2 && ret != 3) {
 			if (!check_prevs_add(curr, hlock))
 				return 0;
 		}
