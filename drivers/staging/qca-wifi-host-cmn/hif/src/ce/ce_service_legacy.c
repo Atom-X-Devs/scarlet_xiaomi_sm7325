@@ -308,9 +308,9 @@ static void ce_fastpath_rx_handle(struct CE_state *ce_state,
 	uint32_t nentries_mask = dest_ring->nentries_mask;
 	uint32_t write_index;
 
-	qdf_spin_unlock(&ce_state->ce_index_lock);
+	qdf_spin_unlock_bh(&ce_state->ce_index_lock);
 	ce_state->fastpath_handler(ce_state->context,	cmpl_msdus, num_cmpls);
-	qdf_spin_lock(&ce_state->ce_index_lock);
+	qdf_spin_lock_bh(&ce_state->ce_index_lock);
 
 	/* Update Destination Ring Write Index */
 	write_index = dest_ring->write_index;
