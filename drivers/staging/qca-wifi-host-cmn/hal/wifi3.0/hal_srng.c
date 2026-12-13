@@ -127,6 +127,13 @@ static struct hal_srng *hal_get_srng(struct hal_soc *hal, int ring_id)
 	return &(hal->srng_list[ring_id]);
 }
 
+/*
+ * Every ring is initialized from hal_srng_setup(), so the default
+ * spin_lock_init() key would put all rings in one lockdep class and make
+ * lockdep report false recursive/circular locking between distinct rings.
+ */
+static struct lock_class_key srng_lock_key[HAL_SRNG_ID_MAX];
+
 #define HP_OFFSET_IN_REG_START 1
 #define OFFSET_FROM_HP_TO_TP 4
 static void hal_update_srng_hp_tp_address(struct hal_soc *hal_soc,
@@ -1444,6 +1451,7 @@ void *hal_srng_setup(void *hal_soc, int ring_type, int ring_num,
 	}
 
 	SRNG_LOCK_INIT(&srng->lock);
+	lockdep_set_class(&srng->lock.lock.spinlock, &srng_lock_key[ring_id]);
 
 	srng->srng_event = 0;
 
