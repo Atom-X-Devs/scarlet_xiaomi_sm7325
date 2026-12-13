@@ -932,31 +932,36 @@ out:
  * hdd_lookup_ifaddr() - Lookup interface address data by name
  * @adapter: the adapter whose name should be searched for
  *
- * return in_ifaddr pointer on success, NULL for failure
+ * Return: local IPv4 address, or 0 if not assigned
  */
-static struct in_ifaddr *hdd_lookup_ifaddr(struct hdd_adapter *adapter)
+static u32 hdd_lookup_ifaddr(struct hdd_adapter *adapter)
 {
 	struct in_ifaddr *ifa;
 	struct in_device *in_dev;
+	u32 ipv4_addr = 0;
 
 	if (!adapter) {
 		hdd_err("adapter is null");
-		return NULL;
+		return 0;
 	}
 
-	in_dev = __in_dev_get_rtnl(adapter->dev);
+	/* in_dev_get() takes an RCU-protected reference while we scan ifa_list */
+	in_dev = in_dev_get(adapter->dev);
 	if (!in_dev) {
 		hdd_err("Failed to get in_device");
-		return NULL;
+		return 0;
 	}
 
 	/* lookup address data by interface name */
 	for (ifa = in_dev->ifa_list; ifa; ifa = ifa->ifa_next) {
-		if (!strcmp(adapter->dev->name, ifa->ifa_label))
-			return ifa;
+		if (!strcmp(adapter->dev->name, ifa->ifa_label)) {
+			ipv4_addr = ifa->ifa_local;
+			break;
+		}
 	}
 
-	return NULL;
+	in_dev_put(in_dev);
+	return ipv4_addr;
 }
 
 /**
@@ -969,7 +974,7 @@ static struct in_ifaddr *hdd_lookup_ifaddr(struct hdd_adapter *adapter)
 static int hdd_populate_ipv4_addr(struct hdd_adapter *adapter,
 				  uint8_t *ipv4_addr)
 {
-	struct in_ifaddr *ifa;
+	u32 local_addr;
 	int i;
 
 	if (!adapter) {
@@ -982,15 +987,15 @@ static int hdd_populate_ipv4_addr(struct hdd_adapter *adapter,
 		return -EINVAL;
 	}
 
-	ifa = hdd_lookup_ifaddr(adapter);
-	if (!ifa || !ifa->ifa_local) {
+	local_addr = hdd_lookup_ifaddr(adapter);
+	if (!local_addr) {
 		hdd_err("ipv4 address not found");
 		return -EINVAL;
 	}
 
 	/* convert u32 to byte array */
 	for (i = 0; i < 4; i++)
-		ipv4_addr[i] = (ifa->ifa_local >> i * 8) & 0xff;
+		ipv4_addr[i] = (local_addr >> i * 8) & 0xff;
 
 	return 0;
 }
@@ -1076,7 +1081,7 @@ static void __hdd_ipv4_notifier_work_queue(struct hdd_adapter *adapter)
 	struct hdd_context *hdd_ctx;
 	int errno;
 	struct csr_roam_profile *roam_profile;
-	struct in_ifaddr *ifa;
+	u32 ipv4_addr;
 	enum station_keepalive_method val;
 	QDF_STATUS status;
 
@@ -1104,10 +1109,10 @@ static void __hdd_ipv4_notifier_work_queue(struct hdd_adapter *adapter)
 		  hdd_ctx->is_fils_roaming_supported);
 	roam_profile = hdd_roam_profile(adapter);
 
-	ifa = hdd_lookup_ifaddr(adapter);
-	if (ifa && hdd_ctx->is_fils_roaming_supported)
+	ipv4_addr = hdd_lookup_ifaddr(adapter);
+	if (ipv4_addr && hdd_ctx->is_fils_roaming_supported)
 		sme_send_hlp_ie_info(hdd_ctx->mac_handle, adapter->vdev_id,
-				     roam_profile, ifa->ifa_local);
+				     roam_profile, ipv4_addr);
 	hdd_send_ps_config_to_fw(adapter);
 exit:
 	hdd_exit();
@@ -1139,7 +1144,7 @@ void hdd_ipv4_notifier_work_queue(struct work_struct *work)
  */
 static void __wlan_hdd_ipv4_changed(struct net_device *net_dev)
 {
-	struct in_ifaddr *ifa;
+	u32 ipv4_addr;
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(net_dev);
 	struct hdd_context *hdd_ctx;
 	int errno;
@@ -1165,8 +1170,8 @@ static void __wlan_hdd_ipv4_changed(struct net_device *net_dev)
 			goto exit;
 		}
 
-		ifa = hdd_lookup_ifaddr(adapter);
-		if (ifa && ifa->ifa_local)
+		ipv4_addr = hdd_lookup_ifaddr(adapter);
+		if (ipv4_addr)
 			schedule_work(&adapter->ipv4_notifier_work);
 	}
 
