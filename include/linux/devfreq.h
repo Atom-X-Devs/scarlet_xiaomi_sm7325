@@ -149,8 +149,10 @@ struct devfreq {
 	struct list_head node;
 
 	struct mutex lock;
+	struct lock_class_key lock_key;
 #ifdef CONFIG_QCOM_DEVFREQ_ICC
 	struct mutex event_lock;
+	struct lock_class_key event_lock_key;
 #endif
 	struct device dev;
 	struct devfreq_dev_profile *profile;
@@ -192,12 +194,15 @@ static inline void event_mutex_init(struct devfreq *devfreq)
 {
 #ifdef CONFIG_QCOM_DEVFREQ_ICC
 	mutex_init(&devfreq->event_lock);
+	lockdep_register_key(&devfreq->event_lock_key);
+	lockdep_set_class(&devfreq->event_lock, &devfreq->event_lock_key);
 #endif
 }
 static inline void event_mutex_destroy(struct devfreq *devfreq)
 {
 #ifdef CONFIG_QCOM_DEVFREQ_ICC
 	mutex_destroy(&devfreq->event_lock);
+	lockdep_unregister_key(&devfreq->event_lock_key);
 #endif
 }
 static inline void event_mutex_lock(struct devfreq *devfreq)
