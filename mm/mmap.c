@@ -3388,8 +3388,14 @@ void exit_mmap(struct mm_struct *mm)
 		 * This needs to be done before calling munlock_vma_pages_all(),
 		 * which clears VM_LOCKED, otherwise the oom reaper cannot
 		 * reliably test it.
+		 *
+		 * The maple tree walk in __oom_reap_task_mm() needs mmap_lock
+		 * held for its RCU dereference check; take it for reading just
+		 * like the oom reaper does.
 		 */
+		mmap_read_lock(mm);
 		(void)__oom_reap_task_mm(mm);
+		mmap_read_unlock(mm);
 
 		set_bit(MMF_OOM_SKIP, &mm->flags);
 	}
