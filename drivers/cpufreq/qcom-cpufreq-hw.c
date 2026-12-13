@@ -364,6 +364,7 @@ static int qcom_cpufreq_hw_cpu_init(struct cpufreq_policy *policy)
 	policy->freq_table = c->table;
 
 	fie_init_cpu_domain(policy->cpus, c->max_freq);
+	fie_rate_set(policy->cpu, qcom_cpufreq_hw_get(policy->cpu));
 
 	policy->driver_data = c->base;
 	policy->fast_switch_possible = true;
@@ -451,7 +452,7 @@ static int qcom_cpufreq_exit(struct cpufreq_policy *policy)
 
 static int qcom_cpufreq_hw_cpu_online(struct cpufreq_policy *policy)
 {
-	/* The IRQ stays masked until the policy is ready. */
+	fie_rate_set(policy->cpu, qcom_cpufreq_hw_get(policy->cpu));
 	return 0;
 }
 
@@ -459,6 +460,7 @@ static int qcom_cpufreq_hw_cpu_offline(struct cpufreq_policy *policy)
 {
 	struct cpufreq_qcom *c = qcom_freq_domain_map[policy->cpu];
 
+	fie_rate_set(policy->cpu, 0);
 	if (!c->irq_dev)
 		return 0;
 
@@ -526,6 +528,10 @@ static int cpuhp_qcom_online(unsigned int cpu)
 {
 	struct cpufreq_qcom_boost *b = &per_cpu(cpufreq_boost_pcpu, cpu);
 	struct cpufreq_qcom *c = b->c;
+
+	/* A running sibling already has a governor managing this clock. */
+	if (cpumask_intersects(&c->related_cpus, cpu_online_mask))
+		return 0;
 
 	/* Set the max frequency by default before the governor takes over */
 	writel_relaxed(b->max_index, c->base + offsets[REG_PERF_STATE]);
