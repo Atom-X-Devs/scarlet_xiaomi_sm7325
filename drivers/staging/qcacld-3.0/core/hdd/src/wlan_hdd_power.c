@@ -545,7 +545,7 @@ void hdd_enable_ns_offload(struct hdd_adapter *adapter,
 	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(adapter);
 	struct wlan_objmgr_psoc *psoc = hdd_ctx->psoc;
 	struct wlan_objmgr_vdev *vdev;
-	struct inet6_dev *in6_dev;
+	struct inet6_dev *in6_dev = NULL;
 	struct pmo_ns_req *ns_req;
 	QDF_STATUS status;
 	int errno;
@@ -557,7 +557,8 @@ void hdd_enable_ns_offload(struct hdd_adapter *adapter,
 		goto out;
 	}
 
-	in6_dev = __in6_dev_get(adapter->dev);
+	/* in6_dev_get() takes an RCU-protected reference for the whole use */
+	in6_dev = in6_dev_get(adapter->dev);
 	if (!in6_dev) {
 		hdd_err("IPv6 dev does not exist. Failed to request NSOffload");
 		goto out;
@@ -633,6 +634,8 @@ free_req:
 	qdf_mem_free(ns_req);
 
 out:
+	if (in6_dev)
+		in6_dev_put(in6_dev);
 	hdd_exit();
 }
 
@@ -1233,33 +1236,33 @@ int wlan_hdd_pm_qos_notify(struct notifier_block *nb, unsigned long curr_val,
 #endif
 
 /**
- * hdd_get_ipv4_local_interface() - get ipv4 local interafce from iface list
+ * hdd_get_ipv4_local_interface() - get ipv4 local address from iface list
  * @adapter: Adapter context for which ARP offload is to be configured
  *
- * Return:
- *	ifa - on successful operation,
- *	NULL - on failure of operation
+ * Return: local IPv4 address, or 0 if not assigned
  */
-static struct in_ifaddr *hdd_get_ipv4_local_interface(
-				struct hdd_adapter *adapter)
+static u32 hdd_get_ipv4_local_interface(struct hdd_adapter *adapter)
 {
 	struct in_ifaddr **ifap = NULL;
 	struct in_ifaddr *ifa = NULL;
 	struct in_device *in_dev;
+	u32 ipv4_addr = 0;
 
-	in_dev = __in_dev_get_rtnl(adapter->dev);
+	/* in_dev_get() takes an RCU-protected reference while we scan ifa_list */
+	in_dev = in_dev_get(adapter->dev);
 	if (in_dev) {
 		for (ifap = &in_dev->ifa_list; (ifa = *ifap) != NULL;
 			     ifap = &ifa->ifa_next) {
 			if (!strcmp(adapter->dev->name, ifa->ifa_label)) {
 				/* if match break */
-				return ifa;
+				ipv4_addr = ifa->ifa_local;
+				break;
 			}
 		}
+		in_dev_put(in_dev);
 	}
-	ifa = NULL;
 
-	return ifa;
+	return ipv4_addr;
 }
 
 void hdd_enable_arp_offload(struct hdd_adapter *adapter,
@@ -1269,7 +1272,7 @@ void hdd_enable_arp_offload(struct hdd_adapter *adapter,
 	struct wlan_objmgr_psoc *psoc = hdd_ctx->psoc;
 	QDF_STATUS status;
 	struct pmo_arp_req *arp_req;
-	struct in_ifaddr *ifa;
+	u32 ipv4_addr;
 	struct wlan_objmgr_vdev *vdev;
 
 	arp_req = qdf_mem_malloc(sizeof(*arp_req));
@@ -1298,14 +1301,14 @@ void hdd_enable_arp_offload(struct hdd_adapter *adapter,
 		goto skip_cache_arp;
 	}
 
-	ifa = hdd_get_ipv4_local_interface(adapter);
-	if (!ifa || !ifa->ifa_local) {
+	ipv4_addr = hdd_get_ipv4_local_interface(adapter);
+	if (!ipv4_addr) {
 		hdd_info("IP Address is not assigned");
 		status = QDF_STATUS_NOT_INITIALIZED;
 		goto put_vdev;
 	}
 
-	arp_req->ipv4_addr = (uint32_t)ifa->ifa_local;
+	arp_req->ipv4_addr = ipv4_addr;
 
 	status = ucfg_pmo_cache_arp_offload_req(arp_req);
 	if (QDF_IS_STATUS_ERROR(status)) {
