@@ -116,6 +116,7 @@ static noinline void ksu_add_shit_to_list(u32 cmd, const char *args[])
 	if (!args || !args[0])
 		return;
 
+	/* Callers may hold policy-update context. Keep reclaim out of filesystems. */
 	mutex_lock_guard(&selinux_hide_list_mutex);
 
 	int argc = sepol_expected_argc(cmd);
@@ -145,7 +146,7 @@ static noinline void ksu_add_shit_to_list(u32 cmd, const char *args[])
 		size_t old_len = (ksu_hide_type_list) ? ksu_hide_type_list->len : 0;
 		size_t new_total_len = old_len + needed_len;
 
-		struct ksu_hide_buf *new_ptr = kzalloc(sizeof(*new_ptr) + new_total_len, GFP_KERNEL | __GFP_NOFAIL);
+		struct ksu_hide_buf *new_ptr = kzalloc(sizeof(*new_ptr) + new_total_len, GFP_NOFS | __GFP_NOFAIL);
 		new_ptr->len = new_total_len;
 
 		if (ksu_hide_type_list && old_len > 0)
@@ -197,7 +198,7 @@ static noinline void ksu_add_shit_to_list(u32 cmd, const char *args[])
 		size_t old_len = (ksu_hide_rule_list) ? ksu_hide_rule_list->len : 0;
 		size_t new_total_len = old_len + needed_len;
 
-		struct ksu_hide_buf *new_ptr = kzalloc(sizeof(*new_ptr) + new_total_len, GFP_KERNEL | __GFP_NOFAIL);
+		struct ksu_hide_buf *new_ptr = kzalloc(sizeof(*new_ptr) + new_total_len, GFP_NOFS | __GFP_NOFAIL);
 		new_ptr->len = new_total_len;
 
 		if (ksu_hide_rule_list && old_len > 0)

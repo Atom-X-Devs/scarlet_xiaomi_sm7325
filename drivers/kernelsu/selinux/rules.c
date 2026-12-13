@@ -1,3 +1,5 @@
+#include <linux/sched/mm.h>
+
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 #define SELINUX_POLICY_INSTEAD_SELINUX_SS
 #endif
@@ -198,9 +200,13 @@ out_unlock:
 	mutex_unlock(&selinux_state.policy_mutex);
 #else
 
+	unsigned int nofs_flags;
+
 	mutex_lock_guard(&selinux_rules_mutex);
 	db = get_policydb();
+	nofs_flags = memalloc_nofs_save();
 	pause_machine(apply_kernelsu_rules_fn, (void *)db);
+	memalloc_nofs_restore(nofs_flags);
 
 	smp_mb();
 	reset_avc_cache(get_latest_granting_inc());
@@ -645,6 +651,8 @@ out:
 int handle_sepolicy(void __user *user_data, u64 data_len)
 {
 	u8 *payload;
+	unsigned int nofs_flags;
+	int ret;
 	int success_cmd_count = 0;
 
 	mutex_lock_guard(&selinux_rules_mutex);
@@ -670,7 +678,9 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 	ctx.ctx_payload = (void *)payload;
 	ctx.ctx_data_len = (u64)data_len;
 
-	int ret = pause_machine(handle_sepolicy_fn, (void *)&ctx);
+	nofs_flags = memalloc_nofs_save();
+	ret = pause_machine(handle_sepolicy_fn, (void *)&ctx);
+	memalloc_nofs_restore(nofs_flags);
 	if (ret)
 		return ret;
 
