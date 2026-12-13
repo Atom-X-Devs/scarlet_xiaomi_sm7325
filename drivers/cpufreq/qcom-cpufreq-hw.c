@@ -60,6 +60,7 @@ static unsigned int lut_row_size = LUT_ROW_SIZE;
 static unsigned int lut_max_entries = LUT_MAX_ENTRIES;
 static bool accumulative_counter;
 static bool perf_lock_support;
+static bool hp_registered;
 
 struct cpufreq_qcom {
 	struct cpufreq_frequency_table *table;
@@ -75,8 +76,12 @@ struct cpufreq_qcom {
 	struct device_attribute freq_limit_attr;
 	int dcvsh_irq;
 	char dcvsh_irq_name[MAX_FN_SIZE];
-	bool is_irq_requested;
-	bool cancel_throttle;
+	struct device *irq_dev;
+	enum {
+		LMH_OFFLINE,
+		LMH_ARMED,
+		LMH_POLLING,
+	} lmh_state;
 };
 
 struct cpufreq_counter {
@@ -162,12 +167,13 @@ static void qcom_lmh_dcvs_notify(struct cpufreq_qcom *c)
 	 * polling or the h/w interrupt.
 	 */
 	mutex_lock(&c->dcvsh_lock);
-	if (c->cancel_throttle)
+	if (c->lmh_state != LMH_POLLING)
 		goto out;
 
 	/* Release only the LMh vote when hardware meets the request. */
 	if (throttled_freq >= requested_freq) {
 		thermal_pressure = c->max_freq;
+		c->lmh_state = LMH_ARMED;
 		enable_irq(c->dcvsh_irq);
 		trace_dcvsh_throttle(cpu, 0);
 	} else {
@@ -212,7 +218,11 @@ static irqreturn_t dcvsh_handle_isr(int irq, void *data)
 	if (!(regval & GT_IRQ_STATUS))
 		return IRQ_HANDLED;
 
-	/* Disable interrupt and enable polling */
+	mutex_lock(&c->dcvsh_lock);
+	if (c->lmh_state != LMH_ARMED)
+		goto out;
+
+	c->lmh_state = LMH_POLLING;
 	disable_irq_nosync(c->dcvsh_irq);
 
 	regval = readl_relaxed(c->base + offsets[REG_INTR_CLR]);
@@ -221,6 +231,8 @@ static irqreturn_t dcvsh_handle_isr(int irq, void *data)
 
 	trace_dcvsh_throttle(cpumask_first(&c->related_cpus), 1);
 	mod_delayed_work(system_highpri_wq, &c->freq_poll_work, 0);
+out:
+	mutex_unlock(&c->dcvsh_lock);
 
 	return IRQ_HANDLED;
 }
@@ -359,23 +371,18 @@ static int qcom_cpufreq_hw_cpu_init(struct cpufreq_policy *policy)
 
 	dev_pm_opp_of_register_em(policy->cpus);
 
-	if (c->dcvsh_irq > 0 && !c->is_irq_requested) {
+	if (c->dcvsh_irq > 0 && !c->irq_dev) {
 		snprintf(c->dcvsh_irq_name, sizeof(c->dcvsh_irq_name),
 					"dcvsh-irq-%d", policy->cpu);
 		ret = devm_request_threaded_irq(cpu_dev, c->dcvsh_irq, NULL,
 			dcvsh_handle_isr, IRQF_TRIGGER_HIGH | IRQF_ONESHOT |
-			IRQF_NO_SUSPEND, c->dcvsh_irq_name, c);
+			IRQF_NO_SUSPEND | IRQF_NO_AUTOEN, c->dcvsh_irq_name, c);
 		if (ret) {
 			dev_err(cpu_dev, "Failed to register irq %d\n", ret);
 			return ret;
 		}
 
-		ret = irq_set_affinity_hint(c->dcvsh_irq, &c->related_cpus);
-		if (ret)
-			dev_err(cpu_dev, "Failed to set affinity for irq %d\n",
-					c->dcvsh_irq);
-
-		c->is_irq_requested = true;
+		c->irq_dev = get_device(cpu_dev);
 		writel_relaxed(0x0, c->base + offsets[REG_INTR_CLR]);
 
 		sysfs_attr_init(&c->freq_limit_attr.attr);
@@ -383,7 +390,8 @@ static int qcom_cpufreq_hw_cpu_init(struct cpufreq_policy *policy)
 		c->freq_limit_attr.show = dcvsh_freq_limit_show;
 		c->freq_limit_attr.attr.mode = 0444;
 		c->dcvsh_freq_limit = U32_MAX;
-		device_create_file(cpu_dev, &c->freq_limit_attr);
+		if (device_create_file(cpu_dev, &c->freq_limit_attr))
+			c->freq_limit_attr.attr.name = NULL;
 	}
 
 	return 0;
@@ -399,6 +407,15 @@ static void qcom_cpufreq_ready(struct cpufreq_policy *policy)
 {
 	struct device_node *np;
 	unsigned int cpu = policy->cpu;
+	struct cpufreq_qcom *c = qcom_freq_domain_map[cpu];
+
+	if (c->irq_dev) {
+		irq_set_affinity_hint(c->dcvsh_irq, &c->related_cpus);
+		mutex_lock(&c->dcvsh_lock);
+		c->lmh_state = LMH_ARMED;
+		enable_irq(c->dcvsh_irq);
+		mutex_unlock(&c->dcvsh_lock);
+	}
 
 	if (cdev[cpu])
 		return;
@@ -439,34 +456,7 @@ static int qcom_cpufreq_exit(struct cpufreq_policy *policy)
 
 static int qcom_cpufreq_hw_cpu_online(struct cpufreq_policy *policy)
 {
-	struct cpufreq_qcom *c = qcom_freq_domain_map[policy->cpu];
-
-	if (!c || c->dcvsh_irq <= 0)
-		return 0;
-
-	/*
-	 * Drain any LMh poll work that may still be queued from before the
-	 * offline path's cancel_delayed_work_sync() returned. With
-	 * cancel_throttle still asserted at this point, the drained work
-	 * item will bail out of qcom_lmh_dcvs_notify() via the cancel gate
-	 * and will not race the enable_irq() below.
-	 */
-	cancel_delayed_work_sync(&c->freq_poll_work);
-
-	mutex_lock(&c->dcvsh_lock);
-	c->cancel_throttle = false;
-	mutex_unlock(&c->dcvsh_lock);
-
-	irq_set_affinity_hint(c->dcvsh_irq, &c->related_cpus);
-
-	/*
-	 * The line will have been masked either by the offline path or by
-	 * an ISR that fired before the cluster shut down. Re-enable
-	 * conditionally to keep the disable/enable refcount balanced.
-	 */
-	if (irqd_irq_disabled(irq_get_irq_data(c->dcvsh_irq)))
-		enable_irq(c->dcvsh_irq);
-
+	/* The IRQ stays masked until the policy is ready. */
 	return 0;
 }
 
@@ -474,25 +464,19 @@ static int qcom_cpufreq_hw_cpu_offline(struct cpufreq_policy *policy)
 {
 	struct cpufreq_qcom *c = qcom_freq_domain_map[policy->cpu];
 
-	if (!c || c->dcvsh_irq <= 0)
+	if (!c->irq_dev)
 		return 0;
 
 	mutex_lock(&c->dcvsh_lock);
-	c->cancel_throttle = true;
+	/* Polling already owns the disable balanced by the next ->ready(). */
+	if (c->lmh_state == LMH_ARMED)
+		disable_irq_nosync(c->dcvsh_irq);
+	c->lmh_state = LMH_OFFLINE;
 	mutex_unlock(&c->dcvsh_lock);
 
+	synchronize_irq(c->dcvsh_irq);
 	cancel_delayed_work_sync(&c->freq_poll_work);
 	irq_set_affinity_hint(c->dcvsh_irq, NULL);
-
-	/*
-	 * The ISR may have already masked the line via disable_irq_nosync().
-	 * Only disable here when it is still enabled so the depth refcount
-	 * stays balanced against the (conditional) enable_irq() inside
-	 * qcom_cpufreq_hw_cpu_online().
-	 */
-	if (!irqd_irq_disabled(irq_get_irq_data(c->dcvsh_irq)))
-		disable_irq(c->dcvsh_irq);
-
 	fie_cpufreq_pressure(policy->cpu, UINT_MAX);
 	WRITE_ONCE(c->dcvsh_freq_limit, U32_MAX);
 	trace_dcvsh_throttle(cpumask_first(&c->related_cpus), 0);
@@ -657,6 +641,28 @@ static void qcom_get_related_cpus(int index, struct cpumask *m)
 	}
 }
 
+static void qcom_cpufreq_release_domain(void *arg)
+{
+	struct cpufreq_qcom *c = arg;
+	struct device *dev = get_cpu_device(cpumask_first(&c->related_cpus));
+	int cpu;
+
+	if (c->irq_dev) {
+		devm_free_irq(c->irq_dev, c->dcvsh_irq, c);
+		if (c->freq_limit_attr.attr.name)
+			device_remove_file(c->irq_dev, &c->freq_limit_attr);
+		put_device(c->irq_dev);
+	}
+
+	/* The LUT adds the dynamic OPPs on the first CPU in the domain. */
+	if (dev)
+		dev_pm_opp_remove_all_dynamic(dev);
+	for_each_cpu(cpu, &c->related_cpus) {
+		qcom_freq_domain_map[cpu] = NULL;
+		per_cpu(cpufreq_boost_pcpu, cpu).c = NULL;
+	}
+}
+
 static int qcom_cpu_resources_init(struct platform_device *pdev,
 				   unsigned int cpu, int index,
 				   unsigned int max_cores)
@@ -706,6 +712,11 @@ static int qcom_cpu_resources_init(struct platform_device *pdev,
 		dev_err(dev, "Domain-%d failed to read LUT\n", index);
 		return ret;
 	}
+
+	/* CPU devices outlive the platform resources, even on probe failure. */
+	ret = devm_add_action_or_reset(dev, qcom_cpufreq_release_domain, c);
+	if (ret)
+		return ret;
 
 	perf_lock_support = of_property_read_bool(dev->of_node,
 					"qcom,perf-lock-support");
@@ -841,6 +852,7 @@ static int qcom_cpufreq_hw_driver_probe(struct platform_device *pdev)
 
 	rc = cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE, "qcom-cpufreq:online",
 				       cpuhp_qcom_online, NULL);
+	hp_registered = !rc;
 	if (rc)
 		dev_err(&pdev->dev, "CPUHP callback setup failed, rc=%d\n", rc);
 
@@ -852,25 +864,10 @@ static int qcom_cpufreq_hw_driver_probe(struct platform_device *pdev)
 
 static int qcom_cpufreq_hw_driver_remove(struct platform_device *pdev)
 {
-	struct cpufreq_qcom *c;
-	struct device *cpu_dev;
-	int cpu;
+	if (hp_registered)
+		cpuhp_remove_state_nocalls(CPUHP_AP_ONLINE);
 
-	for_each_possible_cpu(cpu) {
-		cpu_dev = get_cpu_device(cpu);
-		if (!cpu_dev)
-			continue;
-
-		dev_pm_opp_remove_all_dynamic(cpu_dev);
-
-		c = qcom_freq_domain_map[cpu];
-		if (c->dcvsh_irq > 0 && c->is_irq_requested) {
-			devm_free_irq(cpu_dev, c->dcvsh_irq, c);
-			device_remove_file(cpu_dev, &c->freq_limit_attr);
-			c->is_irq_requested = false;
-		}
-	}
-
+	/* Let ->offline() stop polling before releasing domain resources. */
 	return cpufreq_unregister_driver(&cpufreq_qcom_hw_driver);
 }
 
