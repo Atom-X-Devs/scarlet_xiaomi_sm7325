@@ -142,6 +142,7 @@ static void enter_s2idle_proper(struct cpuidle_driver *drv,
 	 * executing it contains RCU usage regarded as invalid in the idle
 	 * context, so tell RCU about that.
 	 */
+	fie_idle_enter();
 	tick_freeze();
 	/*
 	 * The state used here cannot be a "coupled" one, because the "coupled"
@@ -160,6 +161,7 @@ static void enter_s2idle_proper(struct cpuidle_driver *drv,
 	 */
 	ct_idle_exit();
 	tick_unfreeze();
+	fie_idle_exit();
 	start_critical_timings();
 
 	time_end = ns_to_ktime(local_clock());
