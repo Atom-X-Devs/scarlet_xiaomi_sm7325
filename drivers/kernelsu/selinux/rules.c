@@ -1,3 +1,5 @@
+#include <linux/sched/mm.h>
+
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 #define SELINUX_POLICY_INSTEAD_SELINUX_SS
 #endif
@@ -205,6 +207,8 @@ out_unlock:
 	mutex_unlock(&selinux_state.policy_mutex);
 #else
 
+	unsigned int nofs_flags;
+
 	db = get_policydb();
 
 	rwlock_t *lock = get_policy_rwlock();
@@ -222,7 +226,13 @@ out_unlock:
 	write_lock(lock);
 	preempt_enable();
 
+	/*
+	 * policy_rwlock is taken from f2fs inode creation, so reclaim entered
+	 * while holding it must not recurse into filesystems.
+	 */
+	nofs_flags = memalloc_nofs_save();
 	apply_kernelsu_rules_fn((void *)db);
+	memalloc_nofs_restore(nofs_flags);
 
 	preempt_disable();
 	write_unlock(lock);
@@ -679,6 +689,7 @@ out:
 int handle_sepolicy(void __user *user_data, u64 data_len)
 {
 	u8 *payload;
+	unsigned int nofs_flags;
 	int ret = 0;
 	int success_cmd_count = 0;
 
@@ -715,7 +726,13 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 	write_lock(lock);
 	preempt_enable();
 
+	/*
+	 * policy_rwlock is taken from f2fs inode creation, so reclaim entered
+	 * while holding it must not recurse into filesystems.
+	 */
+	nofs_flags = memalloc_nofs_save();
 	ret = handle_sepolicy_fn((void *)&ctx);
+	memalloc_nofs_restore(nofs_flags);
 
 	preempt_disable();
 	write_unlock(lock);
