@@ -77,6 +77,7 @@ struct cpufreq_qcom {
 	int dcvsh_irq;
 	char dcvsh_irq_name[MAX_FN_SIZE];
 	struct device *irq_dev;
+	struct thermal_cooling_device *cdev;
 	enum {
 		LMH_OFFLINE,
 		LMH_ARMED,
@@ -119,7 +120,6 @@ static const u16 cpufreq_qcom_epss_std_offsets[REG_ARRAY_SIZE] = {
 
 static struct cpufreq_qcom *qcom_freq_domain_map[NR_CPUS];
 static struct cpufreq_counter qcom_cpufreq_counter[NR_CPUS];
-static struct thermal_cooling_device *cdev[NR_CPUS];
 
 static unsigned int qcom_cpufreq_hw_get(unsigned int cpu);
 
@@ -417,7 +417,7 @@ static void qcom_cpufreq_ready(struct cpufreq_policy *policy)
 		mutex_unlock(&c->dcvsh_lock);
 	}
 
-	if (cdev[cpu])
+	if (c->cdev)
 		return;
 
 	np = of_cpu_device_node_get(cpu);
@@ -429,11 +429,11 @@ static void qcom_cpufreq_ready(struct cpufreq_policy *policy)
 	 * thermal DT code takes care of matching them.
 	 */
 	if (of_find_property(np, "#cooling-cells", NULL)) {
-		cdev[cpu] = of_cpufreq_cooling_register(policy);
-		if (IS_ERR(cdev[cpu])) {
+		c->cdev = of_cpufreq_cooling_register(policy);
+		if (IS_ERR(c->cdev)) {
 			pr_err("running cpufreq for CPU%d without cooling dev: %ld\n",
-			       cpu, PTR_ERR(cdev[cpu]));
-			cdev[cpu] = NULL;
+			       cpu, PTR_ERR(c->cdev));
+			c->cdev = NULL;
 		}
 	}
 
@@ -442,15 +442,10 @@ static void qcom_cpufreq_ready(struct cpufreq_policy *policy)
 
 static int qcom_cpufreq_exit(struct cpufreq_policy *policy)
 {
-	unsigned int cpu = policy->cpu;
+	struct cpufreq_qcom *c = qcom_freq_domain_map[policy->cpu];
 
-	if (!cdev[cpu])
-		return 0;
-
-	cpufreq_cooling_unregister(cdev[cpu]);
-
-	cdev[cpu] = NULL;
-
+	cpufreq_cooling_unregister(c->cdev);
+	c->cdev = NULL;
 	return 0;
 }
 
