@@ -12,7 +12,7 @@
 #include <linux/memblock.h>
 #include <linux/slab.h>
 #include <linux/suspend.h>
-#include <linux/rwsem.h>
+#include <linux/wait.h>
 #include <linux/sysfs.h>
 #include <linux/workqueue.h>
 #include <linux/jiffies.h>
@@ -1093,7 +1093,10 @@ static int pil_notify_aop(struct pil_desc *desc, char *status)
 }
 
 /* Synchronize request_firmware() with suspend */
-static DECLARE_RWSEM(pil_pm_rwsem);
+static DEFINE_MUTEX(pil_pm_lock);
+static DECLARE_WAIT_QUEUE_HEAD(pil_pm_waitq);
+static bool pil_pm_suspended;
+static unsigned int pil_pm_active;
 
 struct pil_seg_data {
 	struct pil_desc *desc;
@@ -1208,7 +1211,15 @@ int pil_boot(struct pil_desc *desc)
 	/* Reinitialize for new image */
 	pil_release_mmap(desc);
 
-	down_read(&pil_pm_rwsem);
+	mutex_lock(&pil_pm_lock);
+	while (pil_pm_suspended) {
+		mutex_unlock(&pil_pm_lock);
+		wait_event(pil_pm_waitq, !pil_pm_suspended);
+		mutex_lock(&pil_pm_lock);
+	}
+	pil_pm_active++;
+	mutex_unlock(&pil_pm_lock);
+
 	snprintf(fw_name, sizeof(fw_name), "%s.mdt", desc->fw_name);
 	ret = firmware_request_nowarn(&fw, fw_name, desc->dev);
 	if (ret) {
@@ -1364,7 +1375,11 @@ err_boot:
 release_fw:
 	release_firmware(fw);
 out:
-	up_read(&pil_pm_rwsem);
+	mutex_lock(&pil_pm_lock);
+	if (!--pil_pm_active)
+		wake_up_all(&pil_pm_waitq);
+	mutex_unlock(&pil_pm_lock);
+
 	if (ret) {
 		if (priv->is_region_allocated) {
 			if (desc->subsys_vmid > 0 && !mem_protect &&
@@ -1628,10 +1643,16 @@ static int pil_pm_notify(struct notifier_block *b, unsigned long event, void *p)
 {
 	switch (event) {
 	case PM_SUSPEND_PREPARE:
-		down_write(&pil_pm_rwsem);
+		mutex_lock(&pil_pm_lock);
+		pil_pm_suspended = true;
+		mutex_unlock(&pil_pm_lock);
+		wait_event(pil_pm_waitq, !pil_pm_active);
 		break;
 	case PM_POST_SUSPEND:
-		up_write(&pil_pm_rwsem);
+		mutex_lock(&pil_pm_lock);
+		pil_pm_suspended = false;
+		mutex_unlock(&pil_pm_lock);
+		wake_up_all(&pil_pm_waitq);
 		break;
 	}
 	return NOTIFY_DONE;
