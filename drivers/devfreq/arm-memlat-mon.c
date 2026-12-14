@@ -155,8 +155,6 @@ struct memlat_mon_spec {
 #define to_mon(hwmon) container_of(hwmon, struct memlat_mon, hw)
 
 static DEFINE_PER_CPU(struct memlat_cpu_grp *, per_cpu_grp);
-static DEFINE_MUTEX(notify_lock);
-static int hp_idle_register_cnt;
 static DEFINE_PER_CPU(bool, cpu_is_idle);
 static DEFINE_PER_CPU(bool, cpu_is_hp);
 
@@ -503,6 +501,8 @@ exit:
 	return ret;
 }
 
+static int memlat_hp_state = -1;
+
 #ifdef CONFIG_HOTPLUG_CPU
 static int memlat_hp_restart_events(unsigned int cpu, bool cpu_up)
 {
@@ -565,7 +565,7 @@ static int memlat_event_hotplug_coming_up(unsigned int cpu)
 	struct memlat_cpu_grp *cpu_grp = per_cpu(per_cpu_grp, cpu);
 
 	if (!cpu_grp)
-		return -ENODEV;
+		return 0;
 	mutex_lock(&cpu_grp->mons_lock);
 	if (cpu_grp->num_active_mons) {
 		ret = memlat_hp_restart_events(cpu, true);
@@ -582,10 +582,10 @@ static int memlat_event_hotplug_coming_up(unsigned int cpu)
 static int memlat_event_hotplug_going_down(unsigned int cpu)
 {
 	struct memlat_cpu_grp *cpu_grp = per_cpu(per_cpu_grp, cpu);
-	unsigned int ret = 0;
+	int ret = 0;
 
 	if (!cpu_grp)
-		return -ENODEV;
+		return 0;
 	/* avoid race between cpu hotplug and update_counts */
 	mutex_lock(&cpu_grp->mons_lock);
 	if (cpu_grp->num_active_mons) {
@@ -603,18 +603,19 @@ static int memlat_event_hotplug_going_down(unsigned int cpu)
  */
 static int memlat_event_cpu_hp_init(void)
 {
-	int ret = 0;
+	int ret;
 
 	ret = cpuhp_setup_state_nocalls_cpuslocked(CPUHP_AP_ONLINE_DYN,
 				"MEMLAT_EVENT",
 				memlat_event_hotplug_coming_up,
 				memlat_event_hotplug_going_down);
-	if (ret < 0)
+	if (ret < 0) {
 		pr_err("memlat: failed to register CPU hotplug notifier: %d\n",
 									ret);
-	else
-		ret = 0;
-	return ret;
+		return ret;
+	}
+	memlat_hp_state = ret;
+	return 0;
 }
 #else
 static int memlat_event_cpu_hp_init(void) { return 0; }
@@ -663,23 +664,10 @@ static int start_hwmon(struct memlat_hwmon *hw)
 	mutex_lock(&cpu_grp->mons_lock);
 	should_init_cpu_grp = !(cpu_grp->num_active_mons);
 	if (should_init_cpu_grp) {
-		mutex_lock(&notify_lock);
-		if (!hp_idle_register_cnt) {
-			get_online_cpus();
-			for_each_cpu(cpu, cpu_possible_mask) {
-				if (!cpumask_test_cpu(cpu, cpu_online_mask))
-					per_cpu(cpu_is_hp, cpu) = true;
-			}
-			ret = memlat_event_cpu_hp_init();
-			put_online_cpus();
-			if (ret < 0) {
-				mutex_unlock(&notify_lock);
-				goto unlock_out;
-			}
-			idle_notifier_register(&memlat_event_idle_nb);
+		for_each_cpu(cpu, cpu_possible_mask) {
+			if (!cpumask_test_cpu(cpu, cpu_online_mask))
+				per_cpu(cpu_is_hp, cpu) = true;
 		}
-		hp_idle_register_cnt++;
-		mutex_unlock(&notify_lock);
 		ret = init_common_evs(cpu_grp, attr);
 		if (ret < 0)
 			goto unlock_out;
@@ -726,14 +714,6 @@ unlock_out:
 		cpu_grp->thread = NULL;
 		hrtimer_cancel(&cpu_grp->timer);
 		free_common_evs(cpu_grp);
-
-		mutex_lock(&notify_lock);
-		hp_idle_register_cnt--;
-		if (!hp_idle_register_cnt) {
-			cpuhp_remove_state_nocalls(CPUHP_AP_ONLINE_DYN);
-			idle_notifier_unregister(&memlat_event_idle_nb);
-		}
-		mutex_unlock(&notify_lock);
 
 		mutex_unlock(&cpu_grp->mons_lock);
 
@@ -782,9 +762,10 @@ static void stop_hwmon(struct memlat_hwmon *hw)
 		cpu_grp->thread = NULL;
 		free_common_evs(cpu_grp);
 
-		mutex_lock(&notify_lock);
-		hp_idle_register_cnt--;
-		mutex_unlock(&notify_lock);
+		for_each_cpu(cpu, &cpu_grp->cpus) {
+			per_cpu(cpu_is_hp, cpu) = false;
+			per_cpu(cpu_is_idle, cpu) = false;
+		}
 
 		mutex_unlock(&cpu_grp->mons_lock);
 
@@ -793,17 +774,6 @@ static void stop_hwmon(struct memlat_hwmon *hw)
 	} else {
 		mutex_unlock(&cpu_grp->mons_lock);
 	}
-
-	mutex_lock(&notify_lock);
-	if (!hp_idle_register_cnt) {
-		cpuhp_remove_state_nocalls(CPUHP_AP_ONLINE_DYN);
-		idle_notifier_unregister(&memlat_event_idle_nb);
-		for_each_cpu(cpu, cpu_possible_mask) {
-			per_cpu(cpu_is_hp, cpu) = false;
-			per_cpu(cpu_is_idle, cpu) = false;
-		}
-	}
-	mutex_unlock(&notify_lock);
 }
 
 /**
@@ -1139,5 +1109,35 @@ static struct platform_driver arm_memlat_mon_driver = {
 	},
 };
 
-module_platform_driver(arm_memlat_mon_driver);
+static int __init arm_memlat_mon_init(void)
+{
+	int ret;
+
+	get_online_cpus();
+	ret = memlat_event_cpu_hp_init();
+	put_online_cpus();
+	if (ret)
+		return ret;
+
+	idle_notifier_register(&memlat_event_idle_nb);
+
+	ret = platform_driver_register(&arm_memlat_mon_driver);
+	if (ret) {
+		idle_notifier_unregister(&memlat_event_idle_nb);
+		if (memlat_hp_state >= 0)
+			cpuhp_remove_state_nocalls(memlat_hp_state);
+	}
+	return ret;
+}
+
+static void __exit arm_memlat_mon_exit(void)
+{
+	platform_driver_unregister(&arm_memlat_mon_driver);
+	idle_notifier_unregister(&memlat_event_idle_nb);
+	if (memlat_hp_state >= 0)
+		cpuhp_remove_state_nocalls(memlat_hp_state);
+}
+
+module_init(arm_memlat_mon_init);
+module_exit(arm_memlat_mon_exit);
 MODULE_LICENSE("GPL v2");
