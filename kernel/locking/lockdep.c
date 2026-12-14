@@ -4622,7 +4622,14 @@ void lock_acquire(struct lockdep_map *lock, unsigned int subclass,
 	check_flags(flags);
 
 	current->lockdep_recursion++;
-	trace_lock_acquire(lock, subclass, trylock, read, check, nest_lock, ip);
+	/*
+	 * Lock tracing cannot run while the CPU is in an RCU extended
+	 * quiescent state (e.g. cpuidle calling ktime_get()). Skip the
+	 * trace event there since no consumer can exist anyway.
+	 */
+	if (rcu_is_watching())
+		trace_lock_acquire(lock, subclass, trylock, read, check,
+				   nest_lock, ip);
 	__lock_acquire(lock, subclass, trylock, read, check,
 		       irqs_disabled_flags(flags), nest_lock, ip, 0, 0);
 	lockdep_recursion_finish();
@@ -4640,7 +4647,8 @@ void lock_release(struct lockdep_map *lock, unsigned long ip)
 	raw_local_irq_save(flags);
 	check_flags(flags);
 	current->lockdep_recursion++;
-	trace_lock_release(lock, ip);
+	if (rcu_is_watching())
+		trace_lock_release(lock, ip);
 	if (__lock_release(lock, ip))
 		check_chain_key(current);
 	lockdep_recursion_finish();
