@@ -2163,7 +2163,7 @@ print_irq_lock_scenario(struct lock_list *safe_entry,
 	printk("\n *** DEADLOCK ***\n\n");
 }
 
-static void
+static int
 print_bad_irq_dependency(struct task_struct *curr,
 			 struct lock_list *prev_root,
 			 struct lock_list *next_root,
@@ -2175,8 +2175,12 @@ print_bad_irq_dependency(struct task_struct *curr,
 			 enum lock_usage_bit bit2,
 			 const char *irqclass)
 {
-	if (!debug_locks_off_graph_unlock() || debug_locks_silent)
-		return;
+	if (debug_locks_silent) {
+		debug_locks_off_graph_unlock();
+		return 0;
+	}
+
+	lockdep_unlock();
 
 	pr_warn("\n");
 	pr_warn("=====================================================\n");
@@ -2222,19 +2226,20 @@ print_bad_irq_dependency(struct task_struct *curr,
 
 	pr_warn("\nthe dependencies between %s-irq-safe lock and the holding lock:\n", irqclass);
 	prev_root->trace = save_trace();
-	if (!prev_root->trace)
-		return;
-	print_shortest_lock_dependencies_backwards(backwards_entry, prev_root);
+	if (prev_root->trace)
+		print_shortest_lock_dependencies_backwards(backwards_entry,
+							   prev_root);
 
 	pr_warn("\nthe dependencies between the lock to be acquired");
 	pr_warn(" and %s-irq-unsafe lock:\n", irqclass);
 	next_root->trace = save_trace();
-	if (!next_root->trace)
-		return;
-	print_shortest_lock_dependencies(forwards_entry, next_root);
+	if (next_root->trace)
+		print_shortest_lock_dependencies(forwards_entry, next_root);
 
 	pr_warn("\nstack backtrace:\n");
 	dump_stack();
+
+	return graph_lock();
 }
 
 static const char *state_names[] = {
@@ -2442,13 +2447,15 @@ static int check_irq_usage(struct task_struct *curr, struct held_lock *prev,
 	if (DEBUG_LOCKS_WARN_ON(ret == -1))
 		return 1;
 
-	print_bad_irq_dependency(curr, &this, &that,
-				 target_entry, target_entry1,
-				 prev, next,
-				 backward_bit, forward_bit,
-				 state_name(backward_bit));
+	if (!print_bad_irq_dependency(curr, &this, &that,
+				      target_entry, target_entry1,
+				      prev, next,
+				      backward_bit, forward_bit,
+				      state_name(backward_bit)))
+		return 0;
 
-	return 0;
+	/* The inversion was reported, but the edge itself is still valid. */
+	return 1;
 }
 
 #else
