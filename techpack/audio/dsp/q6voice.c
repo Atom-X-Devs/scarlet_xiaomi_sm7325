@@ -7511,6 +7511,12 @@ int voc_start_voice_call(uint32_t session_id)
 		return -EINVAL;
 	}
 
+	ret = voice_apr_register(session_id);
+	if (ret < 0) {
+		pr_err("%s:  apr register failed\n", __func__);
+		return ret;
+	}
+
 	mutex_lock(&v->lock);
 
 	if (v->voc_state == VOC_ERROR) {
@@ -7522,12 +7528,6 @@ int voc_start_voice_call(uint32_t session_id)
 
 	if ((v->voc_state == VOC_INIT) ||
 		(v->voc_state == VOC_RELEASE)) {
-		ret = voice_apr_register(session_id);
-		if (ret < 0) {
-			pr_err("%s:  apr register failed\n", __func__);
-			goto fail;
-		}
-
 		if (is_cvd_version_queried()) {
 			pr_debug("%s: Returning the cached value %s\n",
 				 __func__, common.cvd_version);
