@@ -488,9 +488,6 @@ struct snd_pcm_substream {
 #endif /* CONFIG_SND_VERBOSE_PROCFS */
 	/* misc flags */
 	unsigned int hw_opened: 1;
-#ifdef CONFIG_AUDIO_QGKI
-	spinlock_t runtime_lock;
-#endif
 	unsigned int hw_no_buffer: 1; /* substream may not have a buffer */
 };
 
