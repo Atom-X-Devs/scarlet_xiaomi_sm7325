@@ -8,6 +8,7 @@
 #include <linux/delay.h>
 #include <linux/freezer.h>
 #include <linux/kthread.h>
+#include <linux/lockdep.h>
 #include <linux/mm.h>
 #include <linux/moduleparam.h>
 #include <linux/oom.h>
@@ -350,6 +351,7 @@ static int simple_lmk_reclaim_thread(void *data)
 	/* Use maximum RT priority */
 	set_task_rt_prio(current, MAX_RT_PRIO - 1);
 	set_freezable();
+	lockdep_off();
 
 	while (1) {
 		wait_event_freezable(oom_waitq, atomic_read(&needs_reclaim));
@@ -439,6 +441,7 @@ static int simple_lmk_reaper_thread(void *data)
 	/* Use a lower priority than the reclaim thread */
 	set_task_rt_prio(current, MAX_RT_PRIO - 2);
 	set_freezable();
+	lockdep_off();
 
 	while (1) {
 		wait_event_freezable(reaper_waitq,
@@ -454,11 +457,19 @@ void simple_lmk_mm_freed(struct mm_struct *mm)
 	int i;
 
 	/*
+	 * This runs with the victim's mmap lock held in exit_mmap() context,
+	 * so keep lockdep from attributing SLMK's lock usage to it.
+	 */
+	lockdep_off();
+
+	/*
 	 * Victims are guaranteed to have MMF_OOM_SKIP set after exit_mmap()
 	 * finishes. Use this to ignore unrelated dying processes.
 	 */
-	if (!test_bit(MMF_OOM_SKIP, &mm->flags))
+	if (!test_bit(MMF_OOM_SKIP, &mm->flags)) {
+		lockdep_on();
 		return;
+	}
 
 	read_lock(&mm_free_lock);
 	for (i = 0; i < nr_victims; i++) {
@@ -477,6 +488,7 @@ void simple_lmk_mm_freed(struct mm_struct *mm)
 		}
 	}
 	read_unlock(&mm_free_lock);
+	lockdep_on();
 }
 
 static unsigned short slmk_vmpressure __read_mostly = 95;
