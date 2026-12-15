@@ -1052,11 +1052,21 @@ out:
 static void sk_psock_verdict_data_ready(struct sock *sk)
 {
 	struct socket *sock = sk->sk_socket;
+	struct sk_psock *psock;
 	const struct proto_ops *ops;
 	read_descriptor_t desc;
 
 	if (unlikely(!sock))
 		return;
+
+	rcu_read_lock();
+	psock = sk_psock(sk);
+	if (psock && tls_sw_has_ctx_rx(sk)) {
+		psock->parser.saved_data_ready(sk);
+		rcu_read_unlock();
+		return;
+	}
+	rcu_read_unlock();
 
 	ops = READ_ONCE(sock->ops);
 	if (!ops || !ops->read_sock)
