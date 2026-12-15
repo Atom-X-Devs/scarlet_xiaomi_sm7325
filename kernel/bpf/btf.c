@@ -5149,6 +5149,7 @@ int btf_check_type_match(struct bpf_verifier_log *log, const struct bpf_prog *pr
 int btf_check_func_arg_match(struct bpf_verifier_env *env, int subprog,
 			     struct bpf_reg_state *reg)
 {
+	enum bpf_prog_type prog_type = resolve_prog_type(env->prog);
 	struct bpf_verifier_log *log = &env->log;
 	struct bpf_prog *prog = env->prog;
 	struct btf *btf = prog->aux->btf;
@@ -5210,7 +5211,7 @@ int btf_check_func_arg_match(struct bpf_verifier_env *env, int subprog,
 			/* If function expects ctx type in BTF check that caller
 			 * is passing PTR_TO_CTX.
 			 */
-			if (btf_get_prog_ctx_type(log, btf, t, prog->type, i)) {
+			if (btf_get_prog_ctx_type(log, btf, t, prog_type, i)) {
 				if (reg[i + 1].type != PTR_TO_CTX) {
 					bpf_log(log,
 						"arg#%d expected pointer to ctx, but got %s\n",
