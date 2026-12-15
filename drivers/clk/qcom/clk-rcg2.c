@@ -750,8 +750,7 @@ static int clk_rcg2_set_duty_cycle(struct clk_hw *hw, struct clk_duty *duty)
 {
 	struct clk_rcg2 *rcg = to_clk_rcg2(hw);
 	int ret;
-	u32 notn_m_val, n_val, m_val, d_val, not2d_val, mask;
-	u32 duty_per = (duty->num * 100) / duty->den;
+	u32 notn_m_val, n_val, m_val, d_val, not2d_val, mask, cfg;
 
 	if (!rcg->mnd_width)
 		return 0;
@@ -760,15 +759,22 @@ static int clk_rcg2_set_duty_cycle(struct clk_hw *hw, struct clk_duty *duty)
 
 	regmap_read(rcg->clkr.regmap, RCG_N_OFFSET(rcg), &notn_m_val);
 	regmap_read(rcg->clkr.regmap, RCG_M_OFFSET(rcg), &m_val);
+	regmap_read(rcg->clkr.regmap, RCG_CFG_OFFSET(rcg), &cfg);
+
+	/* Duty-cycle cannot be modified if MND divider is in bypass mode. */
+	if (!(cfg & CFG_MODE_MASK))
+		return -EINVAL;
 
 	n_val = (~(notn_m_val) + m_val) & mask;
 
 	/* Calculate 2d value */
-	d_val = DIV_ROUND_CLOSEST(n_val * duty_per * 2, 100);
+	d_val = DIV_ROUND_CLOSEST(n_val * duty->num * 2, duty->den);
 
-	 /* Check BIT WIDTHS OF 2d. If D is too big reduce Duty cycle. */
-	if (d_val > mask)
-		d_val = mask;
+	/*
+	 * Check bit widths of 2d. If D is too big reduce duty cycle.
+	 * Also make sure it is never zero.
+	 */
+	d_val = clamp_val(d_val, 1, mask);
 
 	if ((d_val / 2) > (n_val - m_val))
 		d_val = (n_val - m_val) * 2;
