@@ -139,7 +139,7 @@ static void free_module_rc(void)
 	module_rc_len = 0;
 }
 
-static noinline void set_module_rc_len_vfs()
+static void set_module_rc_len_vfs()
 {
 	static bool loaded = false;
 	if (loaded)
@@ -315,7 +315,7 @@ static bool is_init_rc(struct file *fp)
 	return true;
 }
 
-static noinline void ksu_install_rc_hook(struct file *file)
+static void ksu_install_rc_hook(struct file *file)
 {
 	if (!is_init_rc(file)) {
 		return;
@@ -336,7 +336,7 @@ static noinline void ksu_install_rc_hook(struct file *file)
 	apply_kernelsu_rules();
 	cache_sid();
 	setup_ksu_cred();
-	ksu_grab_init_session_keyring();
+	grab_init_session_keyring();
 	ksu_feature_apply_forced();
 
 	// now we can sure that the init process is reading
@@ -367,7 +367,7 @@ static noinline void ksu_install_rc_hook(struct file *file)
 }
 
 // for sys_read kp / syscall table
-static noinline void ksu_handle_sys_read_fd(unsigned int fd)
+static void ksu_handle_sys_read_fd(unsigned int fd)
 {
 	if (likely(!ksu_vfs_read_hook))
 		return;
@@ -496,8 +496,14 @@ void ksu_handle_fstat64_ret(unsigned long *fd, struct stat64 __user **statbuf_pt
 #endif
 
 static bool safe_mode_flag = false;
+static bool fastbootd_req_flag = false;
 #define VOLUME_PRESS_THRESHOLD_COUNT 3
-bool ksu_is_safe_mode()
+bool ksu_is_fastbootd_requested(void)
+{
+	return !ksu_boot_completed && fastbootd_req_flag;
+}
+
+bool ksu_is_safe_mode(void)
 {
 	// don't need to check again, userspace may call multiple times
 	static bool already_checked = false;
@@ -543,11 +549,15 @@ static void vol_detector_event(struct input_handle *handle, unsigned int type, u
 	 * #1. unregistering an input handler inside the input handler is a bad meme
 	 * #2. when I tried to defer unreg to a kthread, it also causes issues on some users? nfi.
 	 * since unregging is done anyway on ksu_is_safe_mode() or on_post_fs_data() we just dont bother.
-	 *
 	 */
-	if (vol_up_cnt >= VOLUME_PRESS_THRESHOLD_COUNT || vol_down_cnt >= VOLUME_PRESS_THRESHOLD_COUNT) {
-		pr_info("volume keys pressed max times, safe mode detected!\n");
+	if (vol_down_cnt >= VOLUME_PRESS_THRESHOLD_COUNT) {
+		pr_info("vol- key pressed max times, safe mode detected!\n");
 		safe_mode_flag = true;
+	}
+
+	if (vol_up_cnt >= VOLUME_PRESS_THRESHOLD_COUNT) {
+		pr_info("vol+ key pressed max times, fastbootd requested!\n");
+		fastbootd_req_flag = true;
 	}
 }
 
@@ -637,28 +647,18 @@ static int vol_detector_exit()
  */
 static int ksu_hook_watchdog(void *data)
 {
-	unsigned int i = 0;
-
 	set_user_nice(current, 19); // low prio
 	pr_info("%s: kthread init!\n", __func__);
 
-start:
-	if (!*(volatile bool *)&ksu_input_hook)
-		goto bail;
-
-	msleep(5000);
-
-	i++;
-
-	if (i < 12)
-		goto start;
+	for (int i = 0; i < 12; i++) {
+		if (!READ_ONCE(ksu_input_hook))
+			goto bail;
+		msleep(5000);
+	}
 
 	// if this path gets triggerred, it means theres no ksud
 	pr_info("%s: ksud probably absent, closing hooks!\n", __func__);
-
-	// close down input hook
 	ksu_stop_input_hook_runtime();
-
 	ksu_boot_completed = true;
 
 bail:
@@ -673,7 +673,7 @@ static void stop_init_rc_hook()
 	ksu_disable_vfs_read_branch();
 	ksu_disable_preinit_branch(nullptr);
 
-	kthread_run(ksu_hook_watchdog, NULL, "watchdog");
+	kthread_run(ksu_hook_watchdog, nullptr, "kthread");
 }
 
 static void ksu_stop_input_hook_runtime()

@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2025, 2026, 2027 \x
 /*
- * Copyright (C) 2026 \xx
- *
  * This file is a downstream extension and NOT affiliated, endorsed by,
  * or maintained by the official KernelSU developers.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
- *
  */
-
 #ifndef __KSU_H_VMAP_PATCH
 #define __KSU_H_VMAP_PATCH
 
@@ -35,50 +32,68 @@ nodiscard static int patch_ptr_slot_kick_cpu_safe(void **target_slot, void *new_
 {
 	assume_dereferenceable((void *)target_slot, sizeof(uintptr_t));
 	int ret = copy_to_kernel_nofault((void *)target_slot, &new_ptr, sizeof(uintptr_t));
-	if (!ret && *(volatile uintptr_t *)target_slot == (uintptr_t)new_ptr) {
+	if (!ret && *(volatile uintptr_t *)target_slot == (uintptr_t)new_ptr)
 		kick_all_cpus_sync();
-		return ret;
-	}
-
-	return -EFAULT;
-}
-
-nodiscard static int patch_ro_slot_vmap(uintptr_t slot_ptr, uintptr_t new_ptr)
-{
-	if (!slot_ptr || !new_ptr)
-		return -EINVAL;
-
-	/**
-	 * basically the trick is
-	 * addr, say 0xffff1234, this is READ-ONLY
-	 * align it, 0xffff0000
-	 * ptrdiff 0xffff1234 - 0xffff0000, 0x00001234
-	 * vmap 0xffff0000, say we get 0xcccc0000 , now WRITABLE
-	 * write on 0xcccc0000 + 0x00001234
-	 */
-	uintptr_t addr = slot_ptr;
-	uintptr_t base = addr & PAGE_MASK;
-	uintptr_t offset = addr & ~PAGE_MASK;
-
-	struct page *page = phys_to_page(__pa(base));
-	if (!page)
-		return -EFAULT;
-
-	void *writable_addr = vmap(&page, 1, VM_MAP, PAGE_KERNEL);
-	if (!writable_addr)
-		return -ENOMEM;
-
-	void **target_slot = (void **)((uintptr_t)writable_addr + offset);
-
-	int ret = patch_ptr_slot_kick_cpu_safe(target_slot, (void *)new_ptr);
-
-	vunmap(writable_addr);
-	smp_mb();
 
 	return ret;
 }
 
-nodiscard static noinline int patch_ro_slot(uintptr_t slot_ptr, uintptr_t new_ptr)
+nodiscard static int vmap_patch_rwpage_get(void *target, uintptr_t *writable_p)
+{
+	if (!target)
+		return -EINVAL;
+
+	uintptr_t addr = (uintptr_t)target;
+	uintptr_t base = addr & PAGE_MASK;
+	uintptr_t offset = addr & ~PAGE_MASK;
+
+	struct page *page;
+	if (is_module_address(base) && is_vmalloc_addr((void *)base))
+		page = vmalloc_to_page((void *)base);
+	else
+		page = phys_to_page(__pa(base));
+	if (!page)
+		return -ENXIO;
+
+	uintptr_t writable_addr = (uintptr_t)vmap(&page, 1, VM_MAP, PAGE_KERNEL);
+	if (!writable_addr)
+		return -ENOMEM;
+
+	*writable_p = writable_addr;
+	return 0;
+}
+
+static void vmap_patch_rwpage_put(const void *writable_p)
+{
+	vunmap(writable_p);
+	smp_mb();
+}
+
+/**
+ * basically the trick is
+ * addr, say 0xfffff123, this is READ-ONLY
+ * align it, 0xfffff000
+ * ptrdiff 0xfffff123 - 0xfffff000, 0x00000123
+ * vmap 0xfffff000, say we get 0xccccc000 , now WRITABLE
+ * write on 0xccccc0000 + 0x00000123
+ */
+nodiscard static int vmap_patch_ro_slot(uintptr_t slot_ptr, uintptr_t new_ptr)
+{
+	uintptr_t writable_page;
+	int ret = vmap_patch_rwpage_get((void *)slot_ptr, &writable_page);
+	if (ret)
+		return ret;
+
+	scope_exit(vmap_patch_rwpage_put, (void *)writable_page);
+
+	uintptr_t addr = slot_ptr;
+	uintptr_t offset = addr & ~PAGE_MASK;
+	void **target_slot = (void **)(writable_page + offset);
+
+	return patch_ptr_slot_kick_cpu_safe(target_slot, (void *)new_ptr);
+}
+
+nodiscard static int patch_ro_slot(uintptr_t slot_ptr, uintptr_t new_ptr)
 {
 	if (!slot_ptr || !new_ptr)
 		return -EINVAL;
@@ -86,22 +101,14 @@ nodiscard static noinline int patch_ro_slot(uintptr_t slot_ptr, uintptr_t new_pt
 	if (!patch_ptr_slot_kick_cpu_safe((void **)slot_ptr, (void *)new_ptr))
 		return 0;
 
-	return patch_ro_slot_vmap(slot_ptr, new_ptr);
+	return vmap_patch_ro_slot(slot_ptr, new_ptr);
 }
-
-#if 0 // check that the pointer points inside kernel text
-#define __is_kernel_text(addr) ({					\
-	extern char _stext[], _etext[];					\
-	!!(addr >= (uintptr_t)_stext && addr < (uintptr_t)_etext);	\
-})
-#define is_kernel_text(addr)	__is_kernel_text((uintptr_t)addr)
-#endif
 
 // WARNING!!! void * abuse ahead! (type-punning, pointer-hiding!)
 // for 4.19+ storage_ptr is actually syscall_fn_t *, which is just long * so we can consider this void **
 // for 4.19- storage_ptr is actually void **
 // target_table is void *target_table[];
-static noinline void replace_syscall(void *storage_ptr, unsigned long syscall_nr, void *hook_fnptr, void *target_table)
+static void replace_syscall(void *storage_ptr, unsigned int syscall_nr, void *hook_fnptr, void *target_table)
 {
 	uintptr_t *table = (uintptr_t *)target_table;
 	uintptr_t *slot = &table[syscall_nr];
@@ -117,7 +124,7 @@ static noinline void replace_syscall(void *storage_ptr, unsigned long syscall_nr
 	}
 
 	// save address to storage for restoration
-	*(volatile void **)storage_ptr = (void *)sc_addr;
+	patch_ptr_slot_kick_cpu((void **)storage_ptr, (void *)sc_addr);
 
 	pr_info("%s: hooking syscall: #%d slot: 0x%lx addr: 0x%lx\n", __func__, syscall_nr, (uintptr_t)slot, (uintptr_t)sc_addr);
 
@@ -128,7 +135,7 @@ static noinline void replace_syscall(void *storage_ptr, unsigned long syscall_nr
 	return;
 }
 
-static noinline void restore_syscall(void *storage_ptr, unsigned long syscall_nr, void *hook_fnptr, void *target_table)
+static void restore_syscall(void *storage_ptr, unsigned int syscall_nr, void *hook_fnptr, void *target_table)
 {
 	uintptr_t *table = (uintptr_t *)target_table;
 	uintptr_t *slot = &table[syscall_nr];
@@ -167,7 +174,7 @@ static noinline void restore_syscall(void *storage_ptr, unsigned long syscall_nr
 		pr_info("patch_ro_slot: *(uintptr_t *)0x%lx = 0x%lx; ret: %d\n", slot, (uintptr_t)*(void **)storage_ptr, ret);
 
 	// reset storage variable
-	*(volatile void **)storage_ptr = nullptr;
+	patch_ptr_slot_kick_cpu((void **)storage_ptr, nullptr);
 	return;
 }
 

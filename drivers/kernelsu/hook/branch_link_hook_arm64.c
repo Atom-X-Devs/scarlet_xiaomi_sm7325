@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2026, 2027 \x
 /*
- * Copyright (C) 2026 \xx
- *
  * This file is a downstream extension and NOT affiliated, endorsed by,
  * or maintained by the official KernelSU developers.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
- *
  */
-
 #ifndef CONFIG_ARM64
 #error "only meant for ARM64!"
 #endif
@@ -19,7 +16,7 @@
  *  branch_link_hook_arm64.c - inline callsite hooking for ARM64
  *
  *  tested to work on:
- *	- 3.10 ~ 4.14 (partially, no do_faccessat)
+ *	- 3.10 ~ 4.14 (likely, with do_faccessat workarounds)
  *	- 4.19 ~ 6.12 GKI
  *	- mainline (as of 7.1.3)
  *
@@ -51,38 +48,13 @@
  * 	This is NOT an indirect call, it's just a very normal branch. ;)
  *
  */
-
-#if defined(__GNUC__) && !defined(__clang__)
-#define KEEP_SYMBOL_NO_TAIL __attribute__((used)) noinline __attribute__((optimize("no-optimize-sibling-calls")))
-#else
-#define KEEP_SYMBOL_NO_TAIL __attribute__((used)) noinline __attribute__((disable_tail_calls))
-#endif
-
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpragmas"
-#pragma GCC diagnostic ignored "-Winfinite-recursion"
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0) || defined(KSU_HAS_FACCESSAT2)
-KEEP_SYMBOL_NO_TAIL long ksu_do_faccessat(int dfd, const char __user *filename, int mode, int flags)
-{
-	ksu_handle_faccessat(&dfd, &filename, &mode, &flags);
-	return ksu_do_faccessat(dfd, filename, mode, flags);
-}
-#else
-KEEP_SYMBOL_NO_TAIL long ksu_do_faccessat(int dfd, const char __user *filename, int mode)
-{
-	ksu_handle_faccessat(&dfd, &filename, &mode, nullptr);
-	return ksu_do_faccessat(dfd, filename, mode);
-}
-#endif // 5.7+ || faccessat2
-
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0)
 // on 4.14 with LTO, sys_faccessat branches here. we might as well use it.
 static struct filename *ksu_getname_flags(const char __user *filename, int flags, int *empty)
 {
 	assume(!!&getname_flags);
-	struct filename *filename_post = ((typeof(ksu_getname_flags) *)(void *)getname_flags)(filename, flags, empty);
+	struct filename *filename_post = reinterpret_func(ksu_getname_flags, getname_flags)(filename, flags, empty);
 	if (likely(IS_ERR(filename_post)))
 		return filename_post;
 
@@ -100,13 +72,13 @@ static struct filename *ksu_getname_flags(const char __user *filename, int flags
 
 	return filename_post;
 }
-#endif // >= 3.14
+#endif // >= 3.19
 static int ksu_user_path_at_empty(int dfd, const char __user *name, unsigned flags, struct path *path, int *empty)
 {
 	ksu_handle_faccessat(&dfd, &name, &flags, nullptr);
 
 	assume(!!&user_path_at_empty);
-	return ((typeof(ksu_user_path_at_empty) *)(void *)user_path_at_empty)(dfd, name, flags, path, empty);
+	return reinterpret_func(ksu_user_path_at_empty, user_path_at_empty)(dfd, name, flags, path, empty);
 }
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 2, 0)
 static int ksu_user_path_at(int dfd, const char __user *name, unsigned flags, struct path *path)
@@ -114,10 +86,28 @@ static int ksu_user_path_at(int dfd, const char __user *name, unsigned flags, st
 	ksu_handle_faccessat(&dfd, &name, &flags, nullptr);
 
 	assume(!!&user_path_at);
-	return ((typeof(ksu_user_path_at) *)(void *)user_path_at)(dfd, name, flags, path);
+	return reinterpret_func(ksu_user_path_at, user_path_at)(dfd, name, flags, path);
 }
-#endif
+#endif // < 4.2
 #endif // < 4.17
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpragmas"
+#pragma GCC diagnostic ignored "-Winfinite-recursion"
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0) || defined(KSU_HAS_FACCESSAT2)
+__notail long ksu_do_faccessat(int dfd, const char __user *filename, int mode, int flags)
+{
+	ksu_handle_faccessat(&dfd, &filename, &mode, &flags);
+	return ksu_do_faccessat(dfd, filename, mode, flags);
+}
+#else
+__notail long ksu_do_faccessat(int dfd, const char __user *filename, int mode)
+{
+	ksu_handle_faccessat(&dfd, &filename, &mode, nullptr);
+	return ksu_do_faccessat(dfd, filename, mode);
+}
+#endif // 5.7+ || faccessat2
 
 // vfs_statx, vfs_fstatat
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0) || defined(KSU_HAS_VFS_STATX2)
@@ -126,7 +116,7 @@ static int ksu_user_path_at(int dfd, const char __user *name, unsigned flags, st
  * actually overloading on do_statx is possible instead of this ifdef, see torvalds/linux 1b6fe6e0dfe
  * but we already scan for something like faccessat2 so nbd for now.
  */
-KEEP_SYMBOL_NO_TAIL int ksu_vfs_statx(int dfd, struct filename *restrict filename, int flags, struct kstat *restrict stat, u32 request_mask)
+__notail int ksu_vfs_statx(int dfd, struct filename *restrict filename, int flags, struct kstat *restrict stat, u32 request_mask)
 {
 	if (likely(IS_ERR(filename)))
 		goto orig_fn;
@@ -147,28 +137,28 @@ orig_fn:
 	return ksu_vfs_statx(dfd, filename, flags, stat, request_mask);
 }
 #else
-KEEP_SYMBOL_NO_TAIL int ksu_vfs_statx(int dfd, const char __user *filename, int flags, struct kstat *stat, u32 request_mask)
+__notail int ksu_vfs_statx(int dfd, const char __user *filename, int flags, struct kstat *stat, u32 request_mask)
 {
 	ksu_handle_stat(&dfd, &filename, &flags);
 	return ksu_vfs_statx(dfd, filename, flags, stat, request_mask);
 }
 #endif // >= 5.18
 
-KEEP_SYMBOL_NO_TAIL int ksu_vfs_fstatat(int dfd, const char __user *filename, struct kstat *stat, int flags)
+__notail int ksu_vfs_fstatat(int dfd, const char __user *filename, struct kstat *stat, int flags)
 {
 	ksu_handle_stat(&dfd, &filename, &flags);
 	return ksu_vfs_fstatat(dfd, filename, stat, flags);
 }
 
 // execve
-KEEP_SYMBOL_NO_TAIL int ksu_do_execveat_common(int fd, struct filename *filename, struct user_arg_ptr argv, struct user_arg_ptr envp, int flags)
+__notail int ksu_do_execveat_common(int fd, struct filename *filename, struct user_arg_ptr argv, struct user_arg_ptr envp, int flags)
 {
 	ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
 	return ksu_do_execveat_common(fd, filename, argv, envp, flags);
 }
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)
-KEEP_SYMBOL_NO_TAIL int ksu_do_execve_file(int fd, struct filename *restrict filename, struct user_arg_ptr argv, struct user_arg_ptr envp, int flags, struct file *restrict file)
+__notail int ksu_do_execve_file(int fd, struct filename *filename, struct user_arg_ptr argv, struct user_arg_ptr envp, int flags, struct file *file)
 {
 	ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
 	return ksu_do_execve_file(fd, filename, argv, envp, flags, file);
@@ -177,20 +167,19 @@ KEEP_SYMBOL_NO_TAIL int ksu_do_execve_file(int fd, struct filename *restrict fil
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 19, 0)
 struct filename;
-__overloaded KEEP_SYMBOL_NO_TAIL int ksu_do_execve_common_struct(struct filename *filename, struct user_arg_ptr argv, struct user_arg_ptr envp)
+__overloaded __notail int ksu_do_execve_common_struct(struct filename *filename, struct user_arg_ptr argv, struct user_arg_ptr envp)
 {
 	ksu_handle_execveat((int *)AT_FDCWD, &filename, &argv, &envp, 0);
 	return ksu_do_execve_common_struct(filename, argv, envp);
 }
 
-__overloaded KEEP_SYMBOL_NO_TAIL int ksu_do_execve_common_char(const char *filename, struct user_arg_ptr argv, struct user_arg_ptr envp)
+__overloaded __notail int ksu_do_execve_common_char(const char *filename, struct user_arg_ptr argv, struct user_arg_ptr envp)
 {
 	ksu_legacy_execve_sucompat(&filename, &argv, &envp);
 	return ksu_do_execve_common_char(filename, argv, envp);
 }
 #endif // < 3.19
 #pragma GCC diagnostic pop
-#undef KEEP_SYMBOL_NO_TAIL
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 17, 0)
 #define syscall_lookup(name) kallsyms_lookup_retry("__arm64_" name)
@@ -207,22 +196,22 @@ __overloaded KEEP_SYMBOL_NO_TAIL int ksu_do_execve_common_char(const char *filen
 })
 #endif
 
-#define ksu_get_ksym_size32(addr)	ksu_get_ksym_size(addr, (32 * sizeof(uint32_t)))
+#define get_ksym_size32(addr)	get_ksym_size(addr, (32 * sizeof(uint32_t)))
 
 #define ksu_self_patch_hook(hook_fn, tgt) ({									\
 	uintptr_t hook_p = kernel_function_lookup(hook_fn);							\
-	int ret = arm64_branch_patch_trampolined(hook_p, ksu_get_ksym_size32(hook_p), hook_p, tgt, false);	\
+	int ret = arm64_branch_patch_trampolined(hook_p, get_ksym_size32(hook_p), hook_p, tgt, false);		\
 	pr_info("self_patch_hook: %s ret: %d \n", #hook_fn, ret);						\
 	ret;													\
 })
 
 #define patch_arm64_branches(callsite, symbol_addr, hook) \
-	arm64_b_or_bl_patch(callsite, ksu_get_ksym_size32(callsite), symbol_addr, (uintptr_t)hook)
+	arm64_b_or_bl_patch(callsite, get_ksym_size32(callsite), symbol_addr, (uintptr_t)hook)
 
 #if 0 /* old impl */
 #define ksu_self_patch_hook(hook_fn, tgt) ({							\
 	uintptr_t hook_p = kernel_function_lookup(hook_fn);					\
-	int ret = arm64_b_or_bl_patch(hook_p, ksu_get_ksym_size32(hook_p), hook_p, tgt);	\
+	int ret = arm64_b_or_bl_patch(hook_p, get_ksym_size32(hook_p), hook_p, tgt);	\
 	pr_info("patch_hook: %s ret: %d \n", #hook_fn, ret);					\
 	ret;											\
 })
@@ -558,18 +547,13 @@ static int bl_hook_execve(void)
 #undef ksu_self_patch_hook
 #undef kernel_function_lookup
 #undef syscall_lookup
-#undef ksu_get_ksym_size32
+#undef get_ksym_size32
 
 static int bl_hack_init_thread(void *data)
 {
 	set_user_nice(current, 19); // low prio
-
-loop_start:
-	msleep(1000);
-	if (*(volatile bool *)&ksu_vfs_read_hook)
-		goto loop_start;
-
-	msleep(1000);
+	while (READ_ONCE(ksu_input_hook))
+		msleep(5000);
 
 	bool faccessat = !!!bl_hook_faccessat();
 	bool newfstatat = !!!bl_hook_newfstatat();

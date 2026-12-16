@@ -1,23 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2026, 2027 \x
 /*
- * Copyright (C) 2026 \xx
- *
  * This file is a downstream extension and NOT affiliated, endorsed by,
  * or maintained by the official KernelSU developers.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
- *
  */
-
 #ifndef __KSU_H_KALLSYMS_COMMON
 #define __KSU_H_KALLSYMS_COMMON
 
 // kallsyms_lookup_name / sprint_symbol hacky AF symbol bruteforce
 // WARNING: use only when needed! brittle code!
 
-static noinline uint64_t chibihash64_wrapper(const char *input)
+static uint64_t chibihash64_wrapper(const char *input)
 {
 	return chibihash64((void *)input, (ptrdiff_t)strnlen(input, KSYM_SYMBOL_LEN), 0ULL);
 }
@@ -37,7 +34,7 @@ static volatile bool kallsyms_hash_array_ready __read_mostly = false;
 
 // use this old version of kvrealloc to have full control on old size and new size.
 // not a big deal, lets bring it with us.
-static inline void *old_kvrealloc(const void *p, size_t oldsize, size_t newsize, gfp_t flags)
+static void *old_kvrealloc(const void *p, size_t oldsize, size_t newsize, gfp_t flags)
 {
 	void *newp;
 
@@ -51,7 +48,7 @@ static inline void *old_kvrealloc(const void *p, size_t oldsize, size_t newsize,
 	return newp;
 }
 
-static inline void insert_to_kallsyms_array(const char *str, uintptr_t addr)
+static void insert_to_kallsyms_array(const char *str, uintptr_t addr)
 {
 	if (!str || !addr)
 		return;
@@ -177,7 +174,7 @@ static __nocfi int ksu_kallsyms_lookup_size_offset(unsigned long addr, unsigned 
 #define kallsyms_lookup_size_offset ksu_kallsyms_lookup_size_offset
 #endif
 
-static noinline void dotted_kallsyms_build_hash_array(void)
+static void dotted_kallsyms_build_hash_array(void)
 {
 	extern char _stext[], _etext[];
 	uintptr_t start = (uintptr_t)_stext;
@@ -239,7 +236,7 @@ step_up:;
 	return;
 }
 
-static noinline uintptr_t kallsyms_lookup_hashed_name(const char *name)
+static uintptr_t kallsyms_lookup_hashed_name(const char *name)
 {
 	if (!name || !kallsyms_hash_array)
 		return 0x0;
@@ -376,7 +373,7 @@ static uintptr_t kp_kallsyms_lookup_name(const char *name)
  */
 #define lookup_scan	0 // scan, default
 #define lookup_noscan	1 // no scan
-static noinline uintptr_t kallsyms_lookup_retry_op(const char *name, int op)
+static uintptr_t kallsyms_lookup_retry_op(const char *name, int op)
 {
 	if (!name)
 		return 0x0;
@@ -405,13 +402,13 @@ static noinline uintptr_t kallsyms_lookup_retry_op(const char *name, int op)
 	if (!(current->flags & PF_KTHREAD))
 		return 0x0;
 
-	mutex_lock(&kallsyms_hash_array_mutex);
-	if (!kallsyms_hash_array_ready) {
+	mutex_lock_scope(&kallsyms_hash_array_mutex) {
+		if (kallsyms_hash_array_ready)
+			break;
 		dotted_kallsyms_build_hash_array();
 		kallsyms_hash_array_ready = true;
 		smp_mb();
 	}
-	mutex_unlock(&kallsyms_hash_array_mutex);
 
 	return kallsyms_lookup_hashed_name(name);
 
@@ -459,8 +456,8 @@ next:
 #define find_kernel_symbol_exact 	kallsyms_lookup_retry
 #define ksu_lookup_kernel_symbols	kallsyms_lookup_batched
 
-// ksu_get_ksym_size, return symbol size, return retfail if fail.
-static noinline size_t ksu_get_ksym_size(uintptr_t symbol_addr, size_t retfail)
+// get_ksym_size, return symbol size, return retfail if fail.
+static size_t get_ksym_size(uintptr_t symbol_addr, size_t retfail)
 {
 	// https://github.com/backslashxx/KernelSU/pull/35
 	unsigned long offset = 0;
@@ -478,39 +475,9 @@ static noinline size_t ksu_get_ksym_size(uintptr_t symbol_addr, size_t retfail)
 	return symbolsize;
 }
 
-/*
- * two possible users so far
- * this macro based refcounting timebomb is just me being responsible
- * letting this leak is not actually a big deal, maybe 512kb at most
- *
- * "if something was created and no one was around to free it, 
- *  is it a memory leak? or just permanent cache?"
- *  -- some retard "developer" using garbage collection
- *
- */
-#ifdef CONFIG_KSU_HACK_ARM64_BRANCH_LINK
-#define HASH_ARRAY_USER1 1
-#else
-#define HASH_ARRAY_USER1 0
-#endif
-
-#if defined(CONFIG_AUDIT) && defined(CONFIG_ARM64) && defined(CONFIG_KALLSYMS)
-#define HASH_ARRAY_USER2 1
-#else
-#define HASH_ARRAY_USER2 0
-#endif
-
-#define TOTAL_HASH_ARRAY_USERS (HASH_ARRAY_USER1 + HASH_ARRAY_USER2)
-
 static void dotted_kallsyms_destroy_hash_array(void)
 {
-	guarded_mutex_lock(&kallsyms_hash_array_mutex);
-
-	static volatile int entry_count = 0;
-
-	entry_count++;
-	if (entry_count != TOTAL_HASH_ARRAY_USERS)
-		return;
+	mutex_lock_guard(&kallsyms_hash_array_mutex);
 
 	if (!kallsyms_hash_array)
 		return;
@@ -527,11 +494,6 @@ static void dotted_kallsyms_destroy_hash_array(void)
 
 	constexpr char hw[] = "Hello, world!";
 	pr_info("chibihash64: '%s' #: 0x%llx \n", hw, chibihash64(hw, sizeof(hw) - 1, 0ULL));
-
 }
-
-#undef HASH_ARRAY_USER1
-#undef HASH_ARRAY_USER2
-#undef TOTAL_HASH_ARRAY_USERS
 
 #endif // __KSU_H_KALLSYMS_COMMON

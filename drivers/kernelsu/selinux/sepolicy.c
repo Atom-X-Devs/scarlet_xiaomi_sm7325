@@ -1,5 +1,3 @@
-#define KSU_SUPPORT_ADD_TYPE
-
 /*
  * Adapt to Huawei HISI kernel without affecting other kernels ,
  * Huawei Hisi Kernel EBITMAP Enable or Disable Flag ,
@@ -728,7 +726,6 @@ static void *ksu_kvrealloc_compat(const void *p, size_t oldsize, size_t newsize,
 
 static bool add_type(struct policydb *db, const char *type_name, bool attr)
 {
-#ifdef KSU_SUPPORT_ADD_TYPE
 	struct type_datum *type = symtab_search(&db->p_types, type_name);
 	if (type) {
 		pr_warn("Type %s already exists\n", type_name);
@@ -1014,10 +1011,6 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
 				1);
 	}
 	return true;
-#endif
-
-#else
-	return false;
 #endif
 }
 

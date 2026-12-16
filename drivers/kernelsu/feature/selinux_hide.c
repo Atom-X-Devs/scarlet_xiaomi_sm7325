@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2026, 2027 \x
 /*
- * Copyright (C) 2026 \xx
- *
  * This file is a downstream extension and NOT affiliated, endorsed by,
  * or maintained by the official KernelSU developers.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
- *
  */
 
 /**
@@ -40,7 +38,7 @@ static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *v
 		return 0;
 
 	// only hook when seccomp is enabled
-	if (!ksu_is_seccomp_enabled())
+	if (!is_seccomp_enabled())
 		return 0;
 
 	// only appuid
@@ -63,20 +61,19 @@ static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *v
 
 	if (!ksu_should_destroy_context(str, size, true))
 		return 0;
-	
+
 	pr_info_ratelimited("selinux_hide: setprocattr: destroy: %.*s\n", size, str);
-	replace_after_second_colon((char *)str, size);
-	do_useless_alloc(size);
+	replace_after_second_colon(str, size);
 	return 0;
 }
 
-static __always_inline int ksu_hide_setxattr_inline(const char *name, void *value, size_t size)
+static __always_inline int ksu_hide_setxattr_inline(const char *name, const void *value, size_t size)
 {
 	if (unlikely(!ksu_selinux_hide_enabled))
 		return 0;
 
 	// only hook when seccomp is enabled
-	if (!ksu_is_seccomp_enabled())
+	if (!is_seccomp_enabled())
 		return 0;
 
 	// only appuid
@@ -101,8 +98,8 @@ static __always_inline int ksu_hide_setxattr_inline(const char *name, void *valu
 	if (!ksu_should_destroy_context(str, size, true))
 		return 0;
 
- // this is wrong, this just fucks up ratelimit, rethink later, also better to catch in userspace
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0) && defined(CONFIG_AUDIT)
+// this is wrong, this just fucks up ratelimit, rethink later, also better to catch in userspace
+#if 0 // LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0) && defined(CONFIG_AUDIT)
 	for (int i = 0; i < 16; i++) {
 		struct audit_buffer *ab = audit_log_start(audit_context(), GFP_ATOMIC, AUDIT_SELINUX_ERR);
 		if (!i) {
@@ -115,7 +112,7 @@ static __always_inline int ksu_hide_setxattr_inline(const char *name, void *valu
 #endif
 	// destroy
 	pr_info_ratelimited("selinux_hide: inode_setxattr: destroy: %.*s\n", size, str);
-	replace_after_second_colon((char *)str, size);
+	replace_after_second_colon(str, size);
 	return 0;
 }
 
@@ -126,7 +123,7 @@ static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const ch
 	if (unlikely(!ksu_selinux_hide_enabled))
 		goto skip_destroy;
 
-	if (!ksu_is_seccomp_enabled())
+	if (!is_seccomp_enabled())
 		goto skip_destroy;
 
 	if (current_uid().val < 10000)
@@ -142,15 +139,19 @@ static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const ch
 	char kbuf[128];
 	size_t len = (size < 128) ? size : 127;
 
+	__builtin_prefetch(buf);
 	if (!!copy_from_user(kbuf, buf, len))
 		goto skip_destroy;
 
-	kbuf[len] = '\0';
-	if (ksu_should_destroy_context(kbuf, len, false)) {
+	kbuf[len] = 0;
+	if (ino == SEL_CONTEXT && ksu_should_destroy_context(kbuf, len, true)) {
 		pr_info_ratelimited("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
-		// buf = (const char __user *)current->mm->start_stack;
-		do_useless_alloc(len);
-		return -EINVAL;
+		buf = (const char __user *)current->mm->start_stack;
+	}
+
+	if (ino == SEL_ACCESS && ksu_should_destroy_context(kbuf, len, false)) {
+		pr_info("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
+		buf = (const char __user *)current->mm->start_stack;
 	}
 
 	ssize_t ret = selinux_transaction_write_fn(file, buf, size, pos);
@@ -269,7 +270,7 @@ static __nocfi int ksu_sel_open_handle_status(struct inode *inode, struct file *
 	if (unlikely(!ksu_selinux_hide_enabled))
 		goto orig_page;
 
-	if (!ksu_is_seccomp_enabled())
+	if (!is_seccomp_enabled())
 		goto orig_page;
 
 	if (current_uid().val < 10000)
@@ -330,21 +331,15 @@ static int ksu_selinux_hide_init_thread(void *data)
 {
 	set_user_nice(current, 19); // low prio
 
-	if (*(volatile bool *)&ksu_vfs_read_hook)
+	while (READ_ONCE(ksu_vfs_read_hook))
 		msleep(1000);
 
-	const char *ksu_domain_args[] = { KERNEL_SU_DOMAIN, NULL };
-	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, ksu_domain_args);
-
-	const char *ksu_file_args[] = { KERNEL_SU_FILE, NULL };
-	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, ksu_file_args);
-
-	const char *init_adb_args[] = { "init", "adb_data_file", NULL };
-	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_NORMAL_PERM, init_adb_args);
+	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, string_array(KERNEL_SU_DOMAIN));
+	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, string_array(KERNEL_SU_FILE));
+	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_NORMAL_PERM, string_array("init", "adb_data_file"));
 
 	// we move this to a module instead
-	// const char *adbroot_args[] = { "adbroot", NULL };
-	// ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, adbroot_args);
+	// ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, string_array("adbroot"));
 
 	int tries = 0;
 try_again:

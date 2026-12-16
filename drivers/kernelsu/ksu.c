@@ -18,9 +18,15 @@
 #ifndef CONFIG_KALLSYMS_ALL
 #error "LKM requires KALLSYMS_ALL!"
 #endif
+#define LSM_USES_BRANCH_LINK
 #endif // MODULE
 
 #include "kernel_includes.h"
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) && defined(MODULE)
+#define SAMSUNG_EL2_WORKAROUND
+#define LSM_USES_BRANCH_LINK
+#endif
 
 // selinux includes
 #include "avc_ss.h"
@@ -44,13 +50,21 @@
 #include "include/klog.h"
 #include "include/ksu.h"
 
-// kernel compat
+#ifdef SAMSUNG_EL2_WORKAROUND
+#include "kdp.c"
+#else
+#define kdp_jb_init() do { } while(0)
+#define ksu_commit_creds commit_creds
+#endif
+
 #include "kernel_compat.h"
 #include "include/util.h"
+#include "kernel_helpers.h"
 
 #include "policy/app_profile.h"
 #include "policy/allowlist.h"
 #include "policy/feature.h"
+#include "policy/uid_policy.h"
 #include "manager/apk_sign.h"
 #include "manager/manager_identity.h"
 #include "manager/throne_tracker.h"
@@ -80,6 +94,7 @@
 
 // syscall table defs and patcher
 #include "downstream/syscall_table_common.h"
+#include "downstream/pause_machine.h"
 #include "downstream/vmap_patch.h"
 
 #ifdef CONFIG_KALLSYMS
@@ -91,6 +106,8 @@
 #endif
 
 #ifdef CONFIG_ARM64
+#include "external/arm64_clear_cache.h"
+#include "downstream/arm64_insn_common.h"
 #include "downstream/arm64_branch_patch.h"
 #include "downstream/arm64_syscall_table_mirror.h"
 #include "downstream/arm64_tiny_trampoline.h"
@@ -98,6 +115,11 @@
 
 #ifdef CONFIG_KPROBES
 #include "downstream/kprobes_common.h"
+#endif
+
+#if defined(CONFIG_ARM64) && defined(CONFIG_KALLSYMS)
+#include "downstream/ksu_fgetpriority.h"
+#define KSU_CAN_USE_FGETPRIORITY
 #endif
 
 #include "downstream/slow_avc_audit_defs.h"
@@ -112,6 +134,7 @@
 #include "policy/allowlist.c"
 #include "policy/app_profile.c"
 #include "policy/feature.c"
+#include "policy/uid_policy.c"
 #include "manager/apk_sign.c"
 #include "manager/pkg_observer.c"
 #include "manager/throne_tracker.c"
@@ -191,38 +214,28 @@
 #else
 	#define FEAT_1 ""
 #endif
-#if defined(CONFIG_KSU_EXTRAS)
-	#define FEAT_2 " +extras"
+#if defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE)
+	#define FEAT_2 " +syscall_table_hook"
 #else
 	#define FEAT_2 ""
 #endif
-#if defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE)
-	#define FEAT_3 " +syscall_table_hook"
+#if !defined(CONFIG_KSU_LSM_SECURITY_HOOKS)
+	#define FEAT_3 " -lsm_hooks"
 #else
 	#define FEAT_3 ""
 #endif
-#if !defined(CONFIG_KSU_LSM_SECURITY_HOOKS)
-	#define FEAT_4 " -lsm_hooks"
+#if defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
+	#define FEAT_4 " +arm64_branch_link"
 #else
 	#define FEAT_4 ""
 #endif
-#if defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
-	#define FEAT_5 " +arm64_branch_link"
+#if defined(MODULE)
+	#define FEAT_5 " +lkm"
 #else
 	#define FEAT_5 ""
 #endif
-#if defined(KSU_COMPAT_HAS_EXPORTED_POLICY_RWLOCK)
-	#define FEAT_6 " +policy_rwlock"
-#else
-	#define FEAT_6 ""
-#endif
-#if defined(MODULE)
-	#define FEAT_7 " +lkm"
-#else
-	#define FEAT_7 ""
-#endif
 
-#define EXTRA_FEATURES FEAT_1 FEAT_2 FEAT_3 FEAT_4 FEAT_5 FEAT_6 FEAT_7
+#define EXTRA_FEATURES FEAT_1 FEAT_2 FEAT_3 FEAT_4 FEAT_5
 
 static inline void ksu_print_build_info(void)
 {
@@ -254,6 +267,8 @@ static int __init kernelsu_init(void)
 #endif
 	if (allow_shell)
 		pr_alert("shell is allowed at init!");
+
+	kdp_jb_init();
 
 	ksu_cred = prepare_creds();
 	if (!ksu_cred) {
@@ -351,6 +366,7 @@ static void __exit kernelsu_lkm_exit(void)
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
 MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
+MODULE_IMPORT_NS("ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
 MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
 #endif

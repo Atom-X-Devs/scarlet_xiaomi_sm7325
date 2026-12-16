@@ -1,46 +1,44 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2026, 2027 \x
 /*
- * Copyright (C) 2026 \xx
- *
  * This file is a downstream extension and NOT affiliated, endorsed by,
  * or maintained by the official KernelSU developers.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
- *
  */
 // k4.2 ~ 6.7, LSM Hijacking, pure function pointer edition.
 extern struct security_hook_heads security_hook_heads;
 
-static int (*task_fix_setuid_fn)(struct cred *new, const struct cred *old, int flags) __read_mostly = nullptr;
+static void *task_fix_setuid_fn __read_mostly = nullptr;
 static __nocfi int ksu_task_fix_setuid(struct cred *new, const struct cred *old, int flags)
 {
 	// see sys_setresuid
 	if (flags == LSM_SETID_RES)
 		ksu_handle_setresuid_cred(new, old);
 
-	return task_fix_setuid_fn(new, old, flags);
+	return reinterpret_fptr(ksu_task_fix_setuid, task_fix_setuid_fn)(new, old, flags);
 }
 
-static int (*inode_rename_fn)(struct inode *old_inode, struct dentry *old_dentry, struct inode *new_inode, struct dentry *new_dentry) __read_mostly = nullptr;
+static void *inode_rename_fn __read_mostly = nullptr;
 static __nocfi int ksu_inode_rename(struct inode *old_inode, struct dentry *old_dentry, struct inode *new_inode, struct dentry *new_dentry)
 {
 	ksu_rename_observer(old_dentry, new_dentry);
-	return inode_rename_fn(old_inode, old_dentry, new_inode, new_dentry);
+	return reinterpret_fptr(ksu_inode_rename, inode_rename_fn)(old_inode, old_dentry, new_inode, new_dentry);
 }
 
-static int (*file_permission_fn)(struct file *file, int mask) __read_mostly = nullptr;
+static void *file_permission_fn __read_mostly = nullptr;
 static __nocfi int ksu_file_permission(struct file *file, int mask)
 {
 	if (unlikely(ksu_vfs_read_hook))
 		ksu_install_rc_hook(file);
 
-	return file_permission_fn(file, mask);
+	return reinterpret_fptr(ksu_file_permission, file_permission_fn)(file, mask);
 }
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
-static int (*bprm_set_creds_fn)(struct linux_binprm *bprm) __read_mostly = nullptr;
+static void *bprm_set_creds_fn __read_mostly = nullptr;
 static __nocfi int ksu_bprm_set_creds(struct linux_binprm *bprm)
 {
 	if (likely(!is_init(current_cred())))
@@ -56,7 +54,7 @@ static __nocfi int ksu_bprm_set_creds(struct linux_binprm *bprm)
 	escape_to_root_forced(); // give this context all permissions
 
 capability_fn:
-	return bprm_set_creds_fn(bprm);
+	return reinterpret_fptr(ksu_bprm_set_creds, bprm_set_creds_fn)(bprm);
 }
 #endif
 
@@ -69,13 +67,13 @@ static void *setprocattr_fn __read_mostly = nullptr;
 __overloaded static __nocfi int ksu_setprocattr_new(const char *name, void *value, size_t size)
 {
 	ksu_hide_setprocattr_inline(name, value, size);
-	return ((typeof(ksu_setprocattr_new) *)setprocattr_fn)(name, value, size);
+	return reinterpret_fptr(ksu_setprocattr_new, setprocattr_fn)(name, value, size);
 }
 
 __overloaded static __nocfi int ksu_setprocattr_task(struct task_struct *p, char *name, void *value, size_t size)
 {
 	ksu_hide_setprocattr_inline(name, value, size);
-	return ((typeof(ksu_setprocattr_task) *)setprocattr_fn)(p, name, value, size);
+	return reinterpret_fptr(ksu_setprocattr_task, setprocattr_fn)(p, name, value, size);
 }
 
 #define ksu_setprocattr_overloaded _Generic(			\
@@ -93,7 +91,7 @@ struct mnt_idmap;
 __overloaded static __nocfi int ksu_inode_setxattr_idmap(INODE_SETXATTR_TYPE_idmap)
 {
 	ksu_hide_setxattr_inline(name, value, size);
-	return ((typeof(ksu_inode_setxattr_idmap) *)inode_setxattr_fn)(idmap, dentry, name, value, size, flags);
+	return reinterpret_fptr(ksu_inode_setxattr_idmap, inode_setxattr_fn)(idmap, dentry, name, value, size, flags);
 }
 
 struct user_namespace;
@@ -101,14 +99,14 @@ struct user_namespace;
 __overloaded static __nocfi int ksu_inode_setxattr_userns(INODE_SETXATTR_TYPE_userns)
 {
 	ksu_hide_setxattr_inline(name, value, size);
-	return ((typeof(ksu_inode_setxattr_userns) *)inode_setxattr_fn)(mnt_userns, dentry, name, value, size, flags);
+	return reinterpret_fptr(ksu_inode_setxattr_userns, inode_setxattr_fn)(mnt_userns, dentry, name, value, size, flags);
 }
 
 #define INODE_SETXATTR_TYPE_legacy	struct dentry *dentry, const char *name, const void *value, size_t size, int flags
 __overloaded static __nocfi int ksu_inode_setxattr_legacy(INODE_SETXATTR_TYPE_legacy)
 {
 	ksu_hide_setxattr_inline(name, value, size);
-	return ((typeof(ksu_inode_setxattr_legacy) *)inode_setxattr_fn)(dentry, name, value, size, flags);
+	return reinterpret_fptr(ksu_inode_setxattr_legacy, inode_setxattr_fn)(dentry, name, value, size, flags);
 }
 
 #define ksu_inode_setxattr_overloaded _Generic(				\
@@ -205,7 +203,7 @@ static void ksu_bruteforce_lsm_slot(uintptr_t *old_ptr, uintptr_t new_ptr, const
 	uintptr_t *heads_arr = (uintptr_t *)&security_hook_heads;
 	constexpr size_t compiled_size = sizeof(security_hook_heads);
 
-	unsigned int total_slots = ksu_get_ksym_size((uintptr_t *)&security_hook_heads, compiled_size) / sizeof(uintptr_t);
+	unsigned int total_slots = get_ksym_size((uintptr_t *)&security_hook_heads, compiled_size) / sizeof(uintptr_t);
 	pr_info("LSM: slots: const: %u / live: %u addr: 0x%lx\n", compiled_size/sizeof(uintptr_t),  total_slots, heads_arr);
 
 	uintptr_t first_node = 0;
@@ -269,7 +267,7 @@ do {												\
 static int ksu_restore_file_permission(void *data)
 {
 	set_user_nice(current, 19); // low prio
-	while (*(volatile bool *)&ksu_vfs_read_hook)
+	while (READ_ONCE(ksu_vfs_read_hook))
 		msleep(5000);
 	LSM_HACK_RESTORE(file_permission);
 	return 0;
@@ -279,7 +277,7 @@ static int ksu_restore_file_permission(void *data)
 static int ksu_restore_bprm_set_creds(void *data)
 {
 	set_user_nice(current, 19); // low prio
-	while (!*(volatile bool *)&ksu_boot_completed)
+	while (!READ_ONCE(ksu_boot_completed))
 		msleep(10000);
 	LSM_HACK_RESTORE(bprm_set_creds);
 	return 0;
@@ -291,12 +289,6 @@ static void ksu_decide_inode_setxattr(bool sh_hooked)
 	if (!sh_hooked)
 		return;
 	LSM_HACK_RESTORE(inode_setxattr);
-}
-static void ksu_decide_setprocattr(bool sh_hooked)
-{
-	if (!sh_hooked)
-		return;
-	LSM_HACK_RESTORE(setprocattr);
 }
 
 static __init void ksu_lsm_hook_init(void)

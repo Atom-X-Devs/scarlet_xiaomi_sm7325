@@ -75,6 +75,8 @@ static int escape_to_root(bool is_forced)
 {
 	int ret = 0;
 	struct cred *cred;
+	struct task_struct *p = current;
+	struct task_struct *t;
 	struct root_profile *profile = NULL;
 	struct user_struct *new_user;
 
@@ -84,7 +86,7 @@ static int escape_to_root(bool is_forced)
 		return -ENOMEM;
 	}
 
-	if (!is_forced && ksu_get_uid_t(cred->euid) == 0) {
+	if (!is_forced && reinterpret_as(uid_t, cred->euid) == 0) {
 		pr_warn("Already root, don't escape!\n");
 		goto out_abort_creds;
 	}
@@ -94,17 +96,17 @@ static int escape_to_root(bool is_forced)
 		goto out_abort_creds;
 	}
 
-	profile = ksu_get_root_profile(ksu_get_uid_t(cred->uid));
+	profile = ksu_get_root_profile(reinterpret_as(uid_t, cred->uid));
 
-	ksu_get_uid_t(cred->uid) = profile->uid;
-	ksu_get_uid_t(cred->suid) = profile->uid;
-	ksu_get_uid_t(cred->euid) = profile->uid;
-	ksu_get_uid_t(cred->fsuid) = profile->uid;
+	reinterpret_as(uid_t, cred->uid) = profile->uid;
+	reinterpret_as(uid_t, cred->suid) = profile->uid;
+	reinterpret_as(uid_t, cred->euid) = profile->uid;
+	reinterpret_as(uid_t, cred->fsuid) = profile->uid;
 
-	ksu_get_uid_t(cred->gid) = profile->gid;
-	ksu_get_uid_t(cred->fsgid) = profile->gid;
-	ksu_get_uid_t(cred->sgid) = profile->gid;
-	ksu_get_uid_t(cred->egid) = profile->gid;
+	reinterpret_as(gid_t, cred->gid) = profile->gid;
+	reinterpret_as(gid_t, cred->fsgid) = profile->gid;
+	reinterpret_as(gid_t, cred->sgid) = profile->gid;
+	reinterpret_as(gid_t, cred->egid) = profile->gid;
 	cred->securebits = 0;
 
 	BUILD_BUG_ON(sizeof(profile->capabilities.effective) != sizeof(kernel_cap_t));
@@ -151,15 +153,30 @@ static int escape_to_root(bool is_forced)
 	setup_groups(profile, cred);
 	setup_selinux(profile->selinux_domain, cred);
 
-	commit_creds(cred);
+	ksu_commit_creds(cred);
 
-	if (ksu_is_seccomp_enabled())
+	if (is_seccomp_enabled())
 		disable_seccomp();
 
 	if (profile->flags & FLAG_KSU_NO_NEW_PRIVS) {
 		set_thread_flag(TIF_KSU_DISABLE_ESCAPE_WITH_ROOT);
 	}
-	
+
+	rcu_read_lock();
+#if defined(for_each_thread)
+	for_each_thread(p, t)
+		set_tsk_thread_flag(t, TIF_KSU_MANAGED);
+#else // see: vm_is_stack
+	if (!pid_alive(p))
+		goto bail;
+	t = p;
+	do {
+		set_tsk_thread_flag(t, TIF_KSU_MANAGED);
+	} while_each_thread(p, t);
+bail:;
+#endif
+	rcu_read_unlock();
+
 	setup_mount_ns(profile->namespaces);
 	ksu_put_root_profile(profile);
 	return 0;
