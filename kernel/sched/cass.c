@@ -376,7 +376,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 			      uc_min);
 
 		/* An explicit cap that fits needs no extra migration headroom. */
-		curr->fits = fits_capacity(p_util, curr->cpu) ||
+		curr->fits = fits_capacity(p_util, curr->cap) ||
 			     (uc_max < SCHED_CAPACITY_SCALE && uc_max <= curr->cap_orig);
 
 		/* Ignore blocked load on an idle CPU if the task does not fit. */
