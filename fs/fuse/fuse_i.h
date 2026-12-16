@@ -2025,7 +2025,7 @@ static inline int fuse_bpf_run(struct bpf_prog *prog, struct fuse_bpf_args *fba)
 
 #define __fuse_wait_event(wq_head, condition)					\
 	___wait_event(wq_head, condition, TASK_UNINTERRUPTIBLE, 0, 0,		\
-		     freezable_schedule())
+		     freezable_schedule_unsafe())
 
 #define fuse_wait_event(wq_head, condition)					\
 ({										\
@@ -2038,7 +2038,7 @@ static inline int fuse_bpf_run(struct bpf_prog *prog, struct fuse_bpf_args *fba)
 
 #define __fuse_wait_event_killable(wq_head, condition)				\
 	___wait_event(wq_head, condition, TASK_KILLABLE, 0, 0,			\
-		     freezable_schedule())
+		     freezable_schedule_unsafe())
 
 #define fuse_wait_event_killable(wq_head, condition)				\
 ({										\
