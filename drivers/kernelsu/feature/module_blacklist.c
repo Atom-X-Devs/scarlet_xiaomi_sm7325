@@ -12,7 +12,7 @@
 // init treats as fatal for anything in modules.load / modules.load.recovery
 // that is not in modules.blocklist. Picking safe names is up to the user.
 
-#define KSU_MODULES_TO_BLOCK "ksu,kernelsu"
+#define KSU_MODULES_TO_BLOCK "kernelsu,fgetpriority"
 
 static char block_modules[256];
 
@@ -63,19 +63,15 @@ asmlinkage long hook_aarch64_finit_module_ret(const struct pt_regs *regs)
 static int ksu_unhook_syscall_init_module(void *unused)
 {
 	set_user_nice(current, 19); // low prio
-	pr_info("%s: kthread init!\n", __func__);
 
-start: // watchdog will flip this anyway, we can loop forever
-	if (!!*(volatile bool *)&ksu_boot_completed)
-		goto cleanup;
-	msleep(10000);
-	goto start;
-
+	// watchdog will flip this anyway, we can loop forever
+	while (!READ_ONCE(ksu_boot_completed))
+		msleep(10000);
 cleanup:
 	restore_syscall((void *)&aarch64_init_module, __AARCH64_init_module, (void *)hook_aarch64_init_module_ret, native_sct);
 	restore_syscall((void *)&aarch64_finit_module, __AARCH64_finit_module, (void *)hook_aarch64_finit_module_ret, native_sct);
 
-	pr_info("%s: kthread exit!\n", __func__);
+	pr_info("module_blacklist: syscalls unhooked!\n");
 	return 0;
 }
 

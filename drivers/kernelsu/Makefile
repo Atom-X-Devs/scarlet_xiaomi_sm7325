@@ -1,7 +1,7 @@
 # NOTE: unity build. single unit.
 
 obj-$(CONFIG_KSU) := kernelsu.o
-kernelsu-y := ksu.o
+kernelsu-objs += ksu.o
 
 CFLAGS_ksu.o += -I$(srctree)/security/selinux -I$(srctree)/security/selinux/include
 CFLAGS_ksu.o += -I$(objtree)/security/selinux
@@ -12,8 +12,8 @@ MDIR := $(realpath $(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 $(info -- KDIR: $(KDIR))
 $(info -- MDIR: $(MDIR))
 
-# compliant to last upstream kernel change as of 87e3d529
-CFLAGS_ksu.o += -DKSU_VERSION=32830
+# compliant to last upstream kernel change as of bbb42fae
+CFLAGS_ksu.o += -DKSU_VERSION=32870
 
 KSU_PACKAGE_NAME := me.weishu.kernelsu
 KSU_EXPECTED_SIZE := 0x033b
@@ -26,10 +26,6 @@ KSU_EXPECTED_HASH := c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc
 CFLAGS_ksu.o += -DKSU_PACKAGE_NAME=\"$(KSU_PACKAGE_NAME)\"
 CFLAGS_ksu.o += -DEXPECTED_SIZE=$(KSU_EXPECTED_SIZE)
 CFLAGS_ksu.o += -DEXPECTED_HASH=\"$(KSU_EXPECTED_HASH)\"
-
-ifeq ($(shell grep -q " current_sid(void)" $(srctree)/security/selinux/include/objsec.h; echo $$?),0)
-CFLAGS_ksu.o += -DKSU_COMPAT_HAS_CURRENT_SID
-endif
 
 ifeq ($(shell grep -q "struct selinux_state " $(srctree)/security/selinux/include/security.h; echo $$?),0)
 CFLAGS_ksu.o += -DKSU_COMPAT_HAS_SELINUX_STATE
@@ -69,8 +65,7 @@ CFLAGS_ksu.o += -DKSU_HAS_FOP_READ_ITER
 endif
 
 CFLAGS_ksu.o += $(call cc-option, -Wno-declaration-after-statement)
-CFLAGS_ksu.o += $(call cc-option, -Wno-implicit-function-declaration)
-CFLAGS_ksu.o += $(call cc-option, -Wno-missing-prototypes)
+# CFLAGS_ksu.o += $(call cc-option, -Wno-missing-prototypes)
 CFLAGS_ksu.o += $(call cc-option, -Wno-strict-prototypes)
 CFLAGS_ksu.o += $(call cc-option, -Wno-int-conversion)
 CFLAGS_ksu.o += $(call cc-option, -Wno-int-to-pointer-cast)
@@ -84,7 +79,6 @@ CFLAGS_ksu.o += $(call cc-option, -Wno-incompatible-pointer-types-discards-quali
 CFLAGS_ksu.o += $(call cc-option, -Wno-discarded-qualifiers)
 CFLAGS_ksu.o += $(call cc-option, -Wno-deprecated-octal-literals)
 CFLAGS_ksu.o += $(call cc-option, -Wno-constant-logical-operand)
-CFLAGS_ksu.o += $(call cc-option, -Wno-alloca)
 
 # dont be too strict
 CFLAGS_REMOVE_ksu.o += -Werror
@@ -108,6 +102,14 @@ CFLAGS_ksu.o += $(call cc-option, -std=gnu11)
 CFLAGS_ksu.o += $(call cc-option, -std=gnu17)
 CFLAGS_ksu.o += $(call cc-option, -std=gnu23)
 CFLAGS_ksu.o += $(call cc-option, -std=gnu2y)
+
+# none of the code here uses it, however, this breaks compilation
+# on 3.x kernels as some headers still expose 'extern inline'
+ifeq ($(CONFIG_KSU_HEURISTIC_IN_TREE_BUILD),y)
+	ifeq ($(shell [ "$(VERSION)" -lt 4 ] && echo $$?),0)
+	CFLAGS_ksu.o += $(call cc-option, -fgnu89-inline)
+	endif
+endif
 
 #ifeq ($(shell $(CC) -v 2>&1 | grep -q 'clang'; echo $$?),0)
 # $(info -- KernelSU/CC: clang!)
@@ -146,6 +148,7 @@ CFLAGS_REMOVE_ksu.o += -enable-trivial-auto-var-init-zero-knowing-it-will-be-rem
 # if cflags can be macro'd, this will be called 'TRUST_ME'
 CFLAGS_ksu.o += -fno-stack-protector -fno-stack-check
 CFLAGS_REMOVE_ksu.o += -fsanitize=shadow-call-stack
+CFLAGS_REMOVE_ksu.o += -fno-conserve-stack
 endif # CONFIG_KSU_DEBUG
 
 # Native fallback targets matching the traditional out-of-tree build method

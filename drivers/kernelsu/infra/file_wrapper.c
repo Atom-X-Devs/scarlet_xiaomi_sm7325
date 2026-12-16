@@ -459,7 +459,7 @@ static void test_selinux_blob_size(void)
 static struct inode_security_struct *ksu_selinux_inode(const struct inode *inode)
 {
 	if (unlikely(!inode->i_security))
-		return NULL;
+		return nullptr;
 
 	if (use_default_offset)
 		return inode->i_security + selinux_blob_sizes.lbs_inode;

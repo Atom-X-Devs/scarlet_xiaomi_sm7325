@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2024-2027 \x
 /*
- * Copyright (C) 2026 \xx
- *
  * This file is a downstream extension and NOT affiliated, endorsed by,
  * or maintained by the official KernelSU developers.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
- *
  */
-
 #ifndef __KSU_H_KERNEL_INCLUDES
 #define __KSU_H_KERNEL_INCLUDES
 
@@ -18,19 +15,19 @@
 // NOTE: gcc14 uses 202000L on -std=gnu23
 #if (defined(__clang__) && defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L) || \
 	(!defined(__clang__) && (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202000L))
-#define KSU_HAS_C23
+#define COMPILER_HAS_C23
 #endif
 
-#ifdef KSU_HAS_C23
-#define bool  __ksu_bool
-#define false __ksu_false
-#define true  __ksu_true
+#ifdef COMPILER_HAS_C23
+#define bool  __pre_C23_bool
+#define false __pre_C23_false
+#define true  __pre_C23_true
 #include <linux/types.h>
 #include <linux/stddef.h>
 #undef false
 #undef true
 #undef bool
-#endif // KSU_HAS_C23
+#endif // COMPILER_HAS_C23
 
 // common
 #include <asm/current.h>
@@ -47,6 +44,7 @@
 #include <linux/capability.h>
 #include <linux/compat.h>
 #include <linux/compiler.h>
+#include <linux/cpu.h>
 #include <linux/cpumask.h>
 #include <linux/cred.h>
 #include <linux/dcache.h>
@@ -60,6 +58,7 @@
 #include <linux/fs.h>
 #include <linux/fs_struct.h>
 #include <linux/gfp.h>
+#include <linux/hardirq.h>
 #include <linux/init.h>
 #include <linux/init_task.h>
 #include <linux/input.h>
@@ -76,6 +75,7 @@
 #include <linux/list.h>
 #include <linux/lockdep.h>
 #include <linux/lsm_audit.h>
+#include <linux/memory.h>
 #include <linux/mm.h>
 #include <linux/mman.h>
 #include <linux/module.h>
@@ -91,6 +91,7 @@
 #include <linux/prctl.h>
 #include <linux/printk.h>
 #include <linux/ptrace.h>
+#include <linux/ratelimit.h>
 #include <linux/rculist.h>
 #include <linux/rcupdate.h>
 #include <linux/rwsem.h>
@@ -101,6 +102,7 @@
 #include <linux/shmem_fs.h>
 #include <linux/slab.h>
 #include <linux/stddef.h>
+#include <linux/stop_machine.h>
 #include <linux/string.h>
 #include <linux/syscalls.h>
 #include <linux/thread_info.h>
@@ -116,10 +118,6 @@
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
 #include <linux/hex.h>
-#endif
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
-#include <linux/stop_machine.h>
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
@@ -232,26 +230,25 @@
  *	- do NOT use nullptr_t on _Generic overloading, it will fuck up on C11
  *	- do NOT use constexpr as array size on C11, it will likely become a VLA
  */
-#if !defined(KSU_HAS_C23)
+#if !defined(COMPILER_HAS_C23)
 #define nullptr ((void *)0)
 typedef typeof(nullptr) nullptr_t;
 #define constexpr const
 #define auto __auto_type
 #define alignas _Alignas
 #define alignof _Alignof
-#endif // KSU_HAS_C23
+#endif // COMPILER_HAS_C23
 
 // NOTE: clang < 19 has issues on constexpr even with -std=gnu23
-#if defined (KSU_HAS_C23) && defined(__clang__) && (__clang_major__ < 19)
+#if defined (COMPILER_HAS_C23) && defined(__clang__) && (__clang_major__ < 19)
 #define constexpr const
 #endif
 
 /**
  * typeof_unqual requires C23, we import kernel's typeof_unqual for !C23
  * https://elixir.bootlin.com/linux/v7.3-rc4/source/include/linux/compiler_types.h#L616
- *
  */
-#if !defined(KSU_HAS_C23)
+#if !defined(COMPILER_HAS_C23)
 #define __scalar_type_to_expr_cases(type)	\
 	unsigned type:	(unsigned type)0,	\
 	signed type:	(signed type)0
@@ -268,25 +265,6 @@ typedef typeof(nullptr) nullptr_t;
 #endif
 
 /**
- * __overloaded
- * - not a thing, just communicates intent, for annotation purposes
- */
-#define __overloaded
-
-/**
- * __overloadable
- * now this is an actual thing, however, Clang only.
- * this enables Cpp-like fn overloading (same fn names, compiler resolved)
- * so you also get Cpp symbol mangling, c++filt is your friend.
- * no gcc equivalent.
- */
-#if defined(__clang__)
-#define __overloadable	__attribute__((overlodable))
-#else
-#define __overloadable
-#endif
-
-/**
  * static_assert is C23
  * this has an alternative available on C11 capable compilers.
  * ref: https://elixir.bootlin.com/linux/v5.1/source/include/linux/build_bug.h
@@ -294,11 +272,11 @@ typedef typeof(nullptr) nullptr_t;
  * static_assert(condition); - condition becomes the comment
  * static_assert(condition, "comment");
  */
-#if !defined(KSU_HAS_C23) && !defined(static_assert)
+#if !defined(COMPILER_HAS_C23) && !defined(static_assert)
 #define __static_assert(expr, msg, ...) _Static_assert(expr, msg)
 #define static_assert(expr, ...) __static_assert(expr, ##__VA_ARGS__, #expr)
 #endif
-#if defined(KSU_HAS_C23) && defined(static_assert) // undef kernel's static_assert
+#if defined(COMPILER_HAS_C23) && defined(static_assert) // undef kernel's static_assert
 #undef static_assert
 #endif
 
@@ -325,6 +303,28 @@ typedef typeof(nullptr) nullptr_t;
 #define fallthrough do { } while (0) /* fallthrough */
 #endif
 #endif
+
+/**
+ * C2y's countof
+ * - this is literally like kernel's ARRAY_SIZE
+ */
+#if __has_feature(c_countof) || __has_extension(c_countof)
+#define countof(a) _Countof(a)
+#else
+#define countof(a) (sizeof(a) / sizeof(a[0]))
+#endif
+
+/**
+ * we do NOT have memset_explicit on the linux kernel
+ *
+ * from: OPENSSL_cleanse, volatile function pointer prevents memset optimization
+ * https://github.com/openssl/openssl/blob/master/crypto/mem_clr.c
+ */
+static __nocfi __always_inline void *memset_explicit(void *s, int c, size_t count)
+{
+	static typeof(memset) *volatile memset_fnptr = memset;
+	return memset_fnptr(s, c, count);
+}
 
 /**
  * expr assumptions for micro-optimizations
@@ -359,27 +359,34 @@ typedef typeof(nullptr) nullptr_t;
 #endif
 
 /**
- * we do NOT have memset_explicit on the linux kernel
- *
- * from: OPENSSL_cleanse, volatile function pointer prevents memset optimization
- * https://github.com/openssl/openssl/blob/master/crypto/mem_clr.c
- * 
+ * __overloaded
+ * - not a thing, just communicates intent, for annotation purposes
  */
-static __nocfi __always_inline void *memset_explicit(void *s, int c, size_t count)
-{
-	static typeof(memset) *volatile memset_fnptr = memset;
-	return memset_fnptr(s, c, count);
-}
+#define __overloaded
 
 /**
- * C2y's countof
- * 
- * - this is literally like kernel's ARRAY_SIZE
+ * __overloadable
+ * now this is an actual thing, however, Clang only.
+ * this enables Cpp-like fn overloading (same fn names, compiler resolved)
+ * so you also get Cpp symbol mangling, c++filt is your friend.
+ * no gcc equivalent.
  */
-#if __has_feature(c_countof) || __has_extension(c_countof)
-#define countof(a) _Countof(a)
+#if defined(__clang__)
+#define __overloadable	__attribute__((overloadable))
 #else
-#define countof(a) (sizeof(a) / sizeof(a[0]))
+#define __overloadable
+#endif
+
+/**
+ * __notail
+ * disable compiler optimizations folding function calls to tail calls.
+ * mostly useful for recursive functions and such where we want to preserve
+ * the call (which opens a new stack frame) rather than a goto loop.
+ */
+#if defined(__clang__)
+#define __notail	__attribute__((disable_tail_calls))
+#else
+#define __notail	__attribute__((optimize("no-optimize-sibling-calls")))
 #endif
 
 /**
@@ -390,11 +397,121 @@ static __nocfi __always_inline void *memset_explicit(void *s, int c, size_t coun
  *
  */
 #if defined(CONFIG_64BIT) && defined(__SIZEOF_INT128__) && (__SIZEOF_INT128__ == 16)
-#define KSU_HAS_INT128
+#define COMPILER_HAS_INT128
 typedef __int128 int128_t;
 typedef unsigned __int128 uint128_t;
 #define make128const(hi,lo) ((((int128_t)hi << 64) | lo))
 #endif
+
+/**
+ * __may_alias to workaround "optimizations" even on -fno-strict-aliasing
+ */
+#define __may_alias __attribute__((__may_alias__))
+
+/**
+ * reinterpret
+ * - fancier unqual'd casting with __may_alias
+ * - original idea from muffindrake, #c @ libera
+ *
+ * reinterpret_as(type_t, var)
+ * - type-punning for normal stuff, variables
+ *
+ * reinterpret_fptr(fn_src, fptr)
+ * - reinterpret fptr as fn_src, calls fptr, function pointer indirect calls
+ *
+ * reinterpret_func(fn_src, func)
+ * - reinterpret func as fn_src, calls func, functions known at comptime, direct calls
+ */
+#define reinterpret_as(__type_t, _var)	(*(__type_t __may_alias *)(void __may_alias *)&(_var))
+#define reinterpret_fptr(fn_src, fptr)	reinterpret_as(typeof(fn_src) *, (fptr))
+#define reinterpret_func(fn_src, func)	((typeof(fn_src) __may_alias *)(void __may_alias *)(func))
+
+/**
+ * last_element(array)
+ * - return ptr to last element of an array
+ */
+#define last_index(__arr)	(sizeof(__arr) / sizeof((__arr)[0]) - 1)
+#define last_element(arr)	(&(arr)[last_index(arr)])
+
+/**
+ * string_array("str1", ...)
+ * - returns a terminated string array
+ */
+#define string_array(...) ((const char *[]){ __VA_ARGS__, nullptr })
+
+/**
+ * __attribute__((__cleanup__(fn)))
+ * - pseudo-raii / defer / scoped cleanup on C 
+ *
+ * NOTE: passes address of variable attributed to fn()
+ */
+#ifndef __cleanup
+#define __cleanup(fn) __attribute__((__cleanup__(fn)))
+#endif
+
+// dummy variable generator
+#define __rnd_concat2(a, b)	a##b
+#define __rnd_concat(a, b)	__rnd_concat2(a, b)
+#define __rnd_dummy_var		__rnd_concat(__dummy_var_, __COUNTER__)
+
+// scoped lock, mutex
+static __always_inline void mutex_unlock_byref(struct mutex **m) { mutex_unlock(*m); }
+#define mutex_unlock_deferred(lock)	struct mutex *__rnd_dummy_var __cleanup(mutex_unlock_byref) = (lock)
+#define mutex_lock_guard(lock)		mutex_lock(lock); mutex_unlock_deferred(lock)
+#define mutex_lock_scope(lock)		for (struct mutex *__mtx __cleanup(mutex_unlock_byref) = (mutex_lock(lock), (lock)), \
+					*__mtx_cond = __mtx; !!__mtx_cond; __mtx_cond = nullptr)
+
+// scoped lock, spinlock
+static __always_inline void spin_unlock_byref(spinlock_t **lock) { spin_unlock(*lock); }
+#define spin_unlock_deferred(lock)	spinlock_t *__rnd_dummy_var __cleanup(spin_unlock_byref) = (lock)
+#define spin_lock_guard(lock)		spin_lock(lock); spin_unlock_deferred(lock)
+
+// scoped allocations and basic stack offload.
+static __always_inline void kfree_byref(void *buf) { kfree(*(void **)buf); }
+#define __scoped_kmalloc(size, flags)	__cleanup(kfree_byref) = kmalloc(size, flags)
+#define __offstack_flags(size, flags)	__scoped_kmalloc(size, flags)
+#define __offstack(size)		__scoped_kmalloc(size, GFP_KERNEL | __GFP_NOFAIL)
+#define __zoffstack(size)		__scoped_kmalloc(size, GFP_KERNEL | __GFP_NOFAIL | __GFP_ZERO)
+
+/**
+ * scope_exit
+ * - akin to https://en.cppreference.com/cpp/experimental/scope_exit
+ *
+ * scope_exit(destructor, resource);
+ * scope_exit(destructor, resource, identifier);
+ * - calls destructor(resource); at scope exit
+ * - mark resource for destruction on scope end
+ *
+ * scope_cancel(identifier);
+ * - cancel resource destruction
+ *
+ * Usage:
+ * {	...
+ *	void *memory = kmalloc(size, GFP_KERNEL | __GFP_NOFAIL);
+ *      scope_exit(kfree, memory);
+ *	...
+ * } // kfree(memory) is called here
+ *
+ * destructor is of type void (*)(const void *); so for extensive uses
+ * prepare your destructor, anonymous structs are your friend.
+ */
+struct scope_exit_ctx { void (*cb)(const void *); void *arg; };
+static __always_inline void scope_exit_run(struct scope_exit_ctx *ctx)
+{
+	if (ctx->cb)
+		ctx->cb(ctx->arg);
+}
+#define scope_exit_impl(__cb, __arg, __name)	struct scope_exit_ctx __name __cleanup(scope_exit_run) = { .cb = (__cb), .arg = (__arg), }
+#define scope_exit_va(fn, arg, name, ...)	scope_exit_impl(fn, arg, name)
+#define scope_exit(fn, arg, ...)		scope_exit_va(fn, arg, ##__VA_ARGS__, __rnd_dummy_var)
+#define scope_exit_cancel(name)			((name).cb = nullptr)
+
+/**
+ * scope_once
+ * - literally just for scoping
+ */
+#define scope_once_impl(var)	for (int var = 1; !!var; var = 0)
+#define scope_once()		scope_once_impl(__rnd_dummy_var)
 
 /**
  * memcmp_inline / memcpy_inline / memset_inline
@@ -434,56 +551,18 @@ typedef unsigned __int128 uint128_t;
 #endif
 
 /**
- * __may_alias to workaround "optimizations" even on -fno-strict-aliasing
- */
-#define __may_alias __attribute__((__may_alias__))
-
-/**
- * __attribute__((__cleanup__(fn)))
- * - pseudo-raii / defer / scoped cleanup on C 
- *
- * NOTE: passes address of variable attributed to fn()
- */
-#ifndef __cleanup
-#define __cleanup(fn) __attribute__((__cleanup__(fn)))
-#endif
-
-// dummy variable generator
-#define __ksu_concat(a, b) a##b
-#define __ksu_generate_dummy(a, b) __ksu_concat(a, b)
-#define __ksu_dummy_var __ksu_generate_dummy(_ksu_dummy_, __COUNTER__)
-
-// scoped lock, mutex
-static inline void mutex_unlock_byref(struct mutex **m) { mutex_unlock(*m); }
-#define deferred_mutex_unlock(lock)	struct mutex *__ksu_dummy_var __cleanup(mutex_unlock_byref) = (lock)
-#define guarded_mutex_lock(lock)	mutex_lock(lock); deferred_mutex_unlock(lock)
-
-// scoped lock, spinlock
-static inline void spin_unlock_byref(spinlock_t **lock) { spin_unlock(*lock); }
-#define deferred_spin_unlock(lock)	spinlock_t *__ksu_dummy_var __cleanup(spin_unlock_byref) = (lock)
-#define guarded_spin_lock(lock)		spin_lock(lock); deferred_spin_unlock(lock)
-
-// scoped allocations and basic stack offload.
-static inline void kfree_byref(void *buf) { kfree(*(void **)buf); }
-#define __scoped_kmalloc(size, flags)	__cleanup(kfree_byref) = kmalloc(size, flags)
-#define __offstack_flags(size, flags)	__scoped_kmalloc(size, flags)
-#define __offstack(size)		__scoped_kmalloc(size, GFP_KERNEL | __GFP_NOFAIL)
-#define __zoffstack(size)		__scoped_kmalloc(size, GFP_KERNEL | __GFP_NOFAIL | __GFP_ZERO)
-
-/**
  * replace common mem/str functions with builtins
  * so legacy kernels get better inlining and optimized routines (with newer compielrs)
  * a lot of people rice their flags (mcpu/march), this'll be a good reward for them.
  * minimum that people use is gcc 4.9 for 3.x kernels, so these are fineee
  * https://github.com/gcc-mirror/gcc/blob/releases/gcc-4.9/gcc/builtins.def#L562
- *
  */
 #if !defined(CONFIG_KSU_DEBUG)
 #define memchr		__builtin_memchr
 #define memcmp		__builtin_memcmp
 #define memcpy		__builtin_memcpy
 #define memmove		__builtin_memmove
-#define memset		__builtin_memset
+//#define memset		__builtin_memset
 #define strcasecmp	__builtin_strcasecmp
 #define strcat		__builtin_strcat
 #define strchr		__builtin_strchr
@@ -503,33 +582,25 @@ static inline void kfree_byref(void *buf) { kfree(*(void **)buf); }
 /**
  * no-op all dmesg/printk logging messages
  * option offerred to shut up KernelSU's logging.
- *
  */
 #if defined(CONFIG_KSU_NOPRINTK) && !defined(CONFIG_KSU_DEBUG)
-#define pr_emerg(...)	do { } while (0)
-#define pr_alert(...)	do { } while (0)
-#define pr_crit(f...)	do { } while (0)
-#define pr_err(...)	do { } while (0)
-#define pr_warn(...)	do { } while (0)
-#define pr_notice(...)	do { } while (0)
-#define pr_info(...)	do { } while (0)
-#define pr_debug(...)	do { } while (0)
-#define pr_devel(...)	do { } while (0)
-#define printk(...)	do { } while (0)
+#define pr_emerg(...)		do { } while (0)
+#define pr_alert(...)		do { } while (0)
+#define pr_crit(f...)		do { } while (0)
+#define pr_err(...)		do { } while (0)
+#define pr_warn(...)		do { } while (0)
+#define pr_notice(...)		do { } while (0)
+#define pr_info(...)		do { } while (0)
+#define pr_debug(...)		do { } while (0)
+#define pr_devel(...)		do { } while (0)
+#define printk(...)		do { } while (0)
+#define printk_ratelimited(...)	do { } while (0)
 #endif // CONFIG_KSU_NOPRINTK && !CONFIG_KSU_DEBUG
-
-// no ratelimit
-#ifdef pr_warn_ratelimited
-#undef pr_warn_ratelimited
-#endif
-#define pr_warn_ratelimited pr_warn
 
 /**
  * disallow usage of old string functions removed on newer linux kernels
- * 
- * k7.2 deprecated strncpy, torvalds/linux 079a028
- * k6.8 deprecated strlcpy, torvalds/linux d262700
- *
+ * - k7.2 deprecated strncpy, torvalds/linux 079a028
+ * - k6.8 deprecated strlcpy, torvalds/linux d262700
  */
 #define strncpy(...) static_assert(1 == 0, "strncpy has been deprecated, please use strscpy instead")
 #define strlcpy(...) static_assert(1 == 0, "strlcpy has been deprecated, please use strscpy instead")

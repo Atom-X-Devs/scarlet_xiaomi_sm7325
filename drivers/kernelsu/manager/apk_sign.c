@@ -132,22 +132,8 @@ static __always_inline bool check_v2_signature(char *path, unsigned expected_siz
 
 	int i;
 
-	struct path kpath;
-	if (kern_path(path, 0, &kpath))
+	if (!is_file_unlocked(path))
 		return false;
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0) 
-	if (inode_is_locked(kpath.dentry->d_inode))
-#else
-	if (mutex_is_locked(&kpath.dentry->d_inode->i_mutex))
-#endif
-	{
-		pr_info("%s: inode is locked for %s\n", __func__, path);
-		path_put(&kpath);
-		return false;
-	}
-
-	path_put(&kpath);
 
 	struct file *fp = ksu_filp_open_nonotify(path, O_RDONLY | O_NOATIME);
 	if (IS_ERR(fp)) {

@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2025, 2026, 2027 \x
 /*
- * Copyright (C) 2026 \xx
- *
  * This file is a downstream extension and NOT affiliated, endorsed by,
  * or maintained by the official KernelSU developers.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
- *
  */
-
 #ifndef __KSU_H_TINY_SULOG
 #define __KSU_H_TINY_SULOG
 
@@ -29,7 +26,7 @@ struct sulog_entry {
 static void *sulog_buf_ptr = nullptr;
 static uint32_t sulog_index_next = 0;
 
-static void tiny_sulog_init_heap()
+static void tiny_sulog_init_heap(void)
 {
 	sulog_buf_ptr = kzalloc(SULOG_BUFSIZ, GFP_KERNEL);
 	if (!sulog_buf_ptr)
@@ -39,7 +36,6 @@ static void tiny_sulog_init_heap()
 }
 
 /**
- *
  *  boottime_s_get, get kernel uptime in seconds
  *
  * - handles sub 4.10 compat
@@ -48,9 +44,8 @@ static void tiny_sulog_init_heap()
  * - bs handling 64-bit division on 32-bit (do_div)
  * - remainder = do_div(dividend, divisor); dividend will hold the quotient 
  * - for 64-bit we can straight up just use divide
- *
  */
-static inline uint32_t boottime_s_get()
+static inline uint32_t boottime_s_get(void)
 {
 	ktime_t boottime_kt = ktime_get_boottime();
 
@@ -73,7 +68,7 @@ static inline uint32_t boottime_s_get()
  *	__ATOMIC_SEQ_CST sequential consitency, full barrier, atomic op
  *
  */
-static noinline void write_sulog(uint8_t sym)
+static void write_sulog(uint8_t sym)
 {
 	if (unlikely(!sulog_buf_ptr))
 		return;
@@ -114,7 +109,7 @@ struct sulog_entry_rcv_ptr {
 	uint64_t uptime_ptr; // uptime
 };
 
-static noinline int send_sulog_dump(void __user *uptr)
+static int send_sulog_dump(void __user *uptr)
 {
 	if (unlikely(!sulog_buf_ptr))
 		return 1;
@@ -129,9 +124,11 @@ static noinline int send_sulog_dump(void __user *uptr)
 
 	// index can be a bit late but this doesnt matter in the grand scheme of things.
 	// we'll take the discrepancy, its not as important anyway.
-	void *memory __offstack_flags(SULOG_BUFSIZ, GFP_KERNEL);
+	void *memory = kmalloc(SULOG_BUFSIZ, GFP_KERNEL);
 	if (!memory)
 		return -ENOMEM;
+
+	scope_exit(kfree, memory);
 
 	uint32_t uptime = boottime_s_get();
 	uint32_t current_idx = __atomic_load_n(&sulog_index_next, __ATOMIC_ACQUIRE); // reader consume + barrier

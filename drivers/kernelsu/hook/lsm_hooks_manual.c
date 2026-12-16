@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2026, 2027 \x
 /*
- * Copyright (C) 2026 \xx
- *
  * This file is a downstream extension and NOT affiliated, endorsed by,
  * or maintained by the official KernelSU developers.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
- *
  */
-
 int ksu_inode_rename(struct inode *old_inode, struct dentry *old_dentry,
 			    struct inode *new_inode, struct dentry *new_dentry)
 {
@@ -47,11 +44,9 @@ int ksu_file_permission(struct file *file, int mask)
 	return 0;
 }
 
-static bool lsm_procattr_hook __read_mostly = true;
 int ksu_hide_setprocattr(const char *name, void *value, size_t size)
 {
-	if (lsm_procattr_hook)
-		ksu_hide_setprocattr_inline(name, value, size);
+	ksu_hide_setprocattr_inline(name, value, size);
 	return 0;
 }
 
@@ -75,12 +70,5 @@ static void ksu_decide_inode_setxattr(bool sh_hooked)
 		return;
 	lsm_setxattr_hook = false;
 	pr_info("LSM: security_inode_setxattr unhooked!\n");
-}
-static void ksu_decide_setprocattr(bool sh_hooked)
-{
-	if (!sh_hooked)
-		return;
-	lsm_procattr_hook = false;
-	pr_info("LSM: security_inode_procattr unhooked!\n");
 }
 

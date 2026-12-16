@@ -2,6 +2,22 @@ static DEFINE_MUTEX(throne_tracker_mutex);
 
 uid_t ksu_manager_appid = KSU_INVALID_APPID;
 
+void ksu_set_manager_appid(uid_t appid)
+{
+	bool changed;
+
+	mutex_lock(&ksu_uid_policy_mutex);
+	changed = ksu_manager_appid != appid;
+	if (changed) {
+		WRITE_ONCE(ksu_manager_appid, appid);
+		ksu_uid_policy_changed();
+	}
+	mutex_unlock(&ksu_uid_policy_mutex);
+
+	if (changed)
+		ksu_uid_policy_notify();
+}
+
 #define DATA_PATH_LEN 384 // 384 is enough for /data/app/<package>/base.apk
 
 static char cached_manager_apk_path[DATA_PATH_LEN];
@@ -367,17 +383,17 @@ out:
 	}	
 }
 
-static int throne_tracker_thread(void *data)
+static __always_inline int throne_tracker_routine(void *data)
 {
 	// now de-void it here
 	bool prune_only = (bool)data;
 
 	pr_info("throne_tracker: pid: %d started\n", current->pid);
 
-	guarded_mutex_lock(&throne_tracker_mutex);
+	mutex_lock_guard(&throne_tracker_mutex);
 
 test_tmp:
-	if (!is_file_existing("/data/system/packages.list.tmp"))
+	if (!is_path_existing("/data/system/packages.list.tmp"))
 		goto test_list;
 
 	if (IS_ENABLED(CONFIG_KSU_DEBUG))
@@ -408,6 +424,13 @@ start_tt:
 	return 0;
 }
 
+static int throne_tracker_thread(void *data)
+{
+	scoped_with_init_fs()
+		return throne_tracker_routine(data);
+	return 0;
+}
+
 void track_throne(bool prune_only)
 {
 #ifndef CONFIG_KSU_THRONE_TRACKER_ALWAYS_THREADED
@@ -415,9 +438,8 @@ void track_throne(bool prune_only)
 	goto *label;
 
 first_run:
-	mutex_lock(&throne_tracker_mutex);
-	throne_tracker_fn(prune_only);
-	mutex_unlock(&throne_tracker_mutex);
+	mutex_lock_scope(&throne_tracker_mutex)
+		throne_tracker_fn(prune_only);
 
 	label = &&threaded;
 	return;

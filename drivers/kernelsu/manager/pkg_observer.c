@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2026, 2027 \x
 /*
- * Copyright (C) 2026 \xx
- *
  * This file is a downstream extension and NOT affiliated, endorsed by,
  * or maintained by the official KernelSU developers.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
- *
  */
 
 /*
@@ -23,7 +21,7 @@
 
 static void *system_dir_inode_ptr = nullptr;
 
-static noinline void ksu_grab_data_system_inode()
+static void ksu_grab_data_system_inode()
 {
 	struct path path;
 	int ret = kern_path("/data/system", LOOKUP_FOLLOW, &path);
@@ -37,7 +35,7 @@ static noinline void ksu_grab_data_system_inode()
 	path_put(&path);
 }
 
-static noinline void ksu_rename_observer_slow(struct dentry *old_dentry, struct dentry *new_dentry)
+static void ksu_rename_observer_slow(struct dentry *old_dentry, struct dentry *new_dentry)
 {
 	system_dir_inode_ptr = nullptr; // reset cached inode
 

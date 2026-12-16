@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2026, 2027 \x
 /*
- * Copyright (C) 2026 \xx
- *
  * This file is a downstream extension and NOT affiliated, endorsed by,
  * or maintained by the official KernelSU developers.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
- *
  */
-
 #ifndef __KSU_H_SLOW_AVC_AUDIT_HOOK
 #define __KSU_H_SLOW_AVC_AUDIT_HOOK
 
@@ -35,9 +32,9 @@ static __always_inline void ksu_slow_avc_audit_inline(u32 *tsid)
 	if (unlikely(!ksu_selinux_hide_enabled))
 		return;
 
-	// won't happen. this is unreachable if so
-	//if (unlikely(!priv_app_sid))
-	//	return;
+	assume(!!priv_app_sid);
+	if (unlikely(!priv_app_sid))
+		return;
 
 	if (*tsid != cached_su_sid)
 		return;
@@ -48,45 +45,37 @@ static __always_inline void ksu_slow_avc_audit_inline(u32 *tsid)
 
 #if defined(CONFIG_AUDIT) && defined(CONFIG_ARM64) && defined(CONFIG_KALLSYMS)
 
-struct selinux_state;
-__maybe_unused void ksu_slow_avc_audit(u32 *tsid) { return; } // dummy
-
+__maybe_unused void ksu_slow_avc_audit(u32 *tsid) { }
+static uintptr_t slow_avc_audit_fn __read_mostly = 0x0;
 extern typeof(slow_avc_audit) slow_avc_audit;
 
 #define SLOW_AVC_AUDIT_TYPE_1	u32 ssid, u32 tsid, u16 tclass, u32 requested, u32 audited, u32 denied, int result, struct common_audit_data *a
-__overloaded static int ksu_slow_avc_audit_handler_1(SLOW_AVC_AUDIT_TYPE_1)
+__overloaded __nocfi static int ksu_slow_avc_audit_handler_1(SLOW_AVC_AUDIT_TYPE_1)
 {
 	ksu_slow_avc_audit_inline(&tsid);
-
-	assume(!!&slow_avc_audit);
-	return ((typeof(ksu_slow_avc_audit_handler_1) *)(void *)slow_avc_audit)(ssid, tsid, tclass, requested, audited, denied, result, a);
+	return reinterpret_fptr(ksu_slow_avc_audit_handler_1, slow_avc_audit_fn)(ssid, tsid, tclass, requested, audited, denied, result, a);
 }
 
+struct selinux_state;
 #define SLOW_AVC_AUDIT_TYPE_2	struct selinux_state *state, u32 ssid, u32 tsid, u16 tclass, u32 requested, u32 audited, u32 denied, int result, struct common_audit_data *a
-__overloaded static int ksu_slow_avc_audit_handler_2(SLOW_AVC_AUDIT_TYPE_2)
+__overloaded __nocfi static int ksu_slow_avc_audit_handler_2(SLOW_AVC_AUDIT_TYPE_2)
 {
 	ksu_slow_avc_audit_inline(&tsid);
-
-	assume(!!&slow_avc_audit);
-	return ((typeof(ksu_slow_avc_audit_handler_2) *)(void *)slow_avc_audit)(state, ssid, tsid, tclass, requested, audited, denied, result, a);
+	return reinterpret_fptr(ksu_slow_avc_audit_handler_2, slow_avc_audit_fn)(state, ssid, tsid, tclass, requested, audited, denied, result, a);
 }
 
 #define SLOW_AVC_AUDIT_TYPE_3	struct selinux_state *state, u32 ssid, u32 tsid, u16 tclass, u32 requested, u32 audited, u32 denied, int result, struct common_audit_data *a, unsigned int flags
-__overloaded static int ksu_slow_avc_audit_handler_3(SLOW_AVC_AUDIT_TYPE_3)
+__overloaded __nocfi static int ksu_slow_avc_audit_handler_3(SLOW_AVC_AUDIT_TYPE_3)
 {
 	ksu_slow_avc_audit_inline(&tsid);
-
-	assume(!!&slow_avc_audit);
-	return ((typeof(ksu_slow_avc_audit_handler_3) *)(void *)slow_avc_audit)(state, ssid, tsid, tclass, requested, audited, denied, result, a, flags);
+	return reinterpret_fptr(ksu_slow_avc_audit_handler_3, slow_avc_audit_fn)(state, ssid, tsid, tclass, requested, audited, denied, result, a, flags);
 }
 
 #define SLOW_AVC_AUDIT_TYPE_4	u32 ssid, u32 tsid, u16 tclass, u32 requested, u32 audited, u32 denied, int result, struct common_audit_data *a, unsigned int flags
-__overloaded static int ksu_slow_avc_audit_handler_4(SLOW_AVC_AUDIT_TYPE_4)
+__overloaded __nocfi static int ksu_slow_avc_audit_handler_4(SLOW_AVC_AUDIT_TYPE_4)
 {
 	ksu_slow_avc_audit_inline(&tsid);
-
-	assume(!!&slow_avc_audit);
-	return ((typeof(ksu_slow_avc_audit_handler_4) *)(void *)slow_avc_audit)(ssid, tsid, tclass, requested, audited, denied, result, a, flags);
+	return reinterpret_fptr(ksu_slow_avc_audit_handler_4, slow_avc_audit_fn)(ssid, tsid, tclass, requested, audited, denied, result, a, flags);
 }
 
 #define ksu_slow_avc_audit_overloaded _Generic(				\
@@ -102,52 +91,33 @@ static void ksu_init_slow_avc_audit_hook(void)
 	int ret = ksu_selinux_get_sids();
 	if (ret) {
 		pr_info("selinux_hide: sid grab fail?\n");
-		goto bail;
+		return;
 	}
 
 	uintptr_t target = kallsyms_lookup_retry("slow_avc_audit");
 	if (!target)
-		goto bail;
+		return;
 
-	uintptr_t landing_pad = 0x0;
-	uintptr_t callsite = kallsyms_lookup_retry("avc_has_extended_perms");
-	if (!callsite)
-		goto skip1;
-	ret = arm64_bl_patch(callsite, ksu_get_ksym_size(callsite, 384 * sizeof(uint32_t)), target, (uintptr_t)&ksu_slow_avc_audit_overloaded);
-	if (ret == -ERANGE) {
-		landing_pad = create_landing_pad_kernel((uintptr_t)&ksu_slow_avc_audit_overloaded);
-		if (!!landing_pad)
-			ret = arm64_bl_patch(callsite, ksu_get_ksym_size(callsite, 384 * sizeof(uint32_t)), target, landing_pad);
-	}
-	pr_info("avc_spoof: hook on slow_avc_audit on avc_has_extended_perms ret: %d\n", ret);
-skip1:
-	callsite = kallsyms_lookup_retry("avc_has_perm_flags");
-	if (!callsite)
-		goto skip2;
-	ret = arm64_bl_patch(callsite, ksu_get_ksym_size(callsite, 384 * sizeof(uint32_t)), target, (uintptr_t)&ksu_slow_avc_audit_overloaded);
-	if (ret == -ERANGE) {
-		if (!landing_pad)
-			landing_pad = create_landing_pad_kernel((uintptr_t)&ksu_slow_avc_audit_overloaded);	
-		if (!!landing_pad)
-			ret = arm64_bl_patch(callsite, ksu_get_ksym_size(callsite, 384 * sizeof(uint32_t)), target, landing_pad);
-	}
-	pr_info("avc_spoof: hook on slow_avc_audit on avc_has_perm_flags ret: %d\n", ret);
-skip2:
-	callsite = kallsyms_lookup_retry("avc_has_perm");
-	if (!callsite)
-		goto bail;
-	ret = arm64_bl_patch(callsite, ksu_get_ksym_size(callsite, 384 * sizeof(uint32_t)), target, (uintptr_t)&ksu_slow_avc_audit_overloaded);
-	if (ret == -ERANGE) {
-		if (!landing_pad)
-			landing_pad = create_landing_pad_kernel((uintptr_t)&ksu_slow_avc_audit_overloaded);	
-		if (!!landing_pad)
-			ret = arm64_bl_patch(callsite, ksu_get_ksym_size(callsite, 384 * sizeof(uint32_t)), target, landing_pad);
-	}
-	pr_info("avc_spoof: hook on slow_avc_audit on avc_has_perm ret: %d\n", ret);
+	pr_info("selinux_hide: init aarch64 slow_avc_audit hook!\n");
 
-bail:;
-	extern typeof(dotted_kallsyms_destroy_hash_array) dotted_kallsyms_destroy_hash_array;
-	dotted_kallsyms_destroy_hash_array();
+	// yes we can call this directly, however, the way we patch this is 
+	// that we will scan the whole kernel, so indirect call it is
+	// blr nbd for this one anyway
+	patch_ptr_slot_kick_cpu((void **)&slow_avc_audit_fn, (void *)target);
+
+	extern char _stext[], _etext[];
+	const uintptr_t start_p = (uintptr_t)_stext;
+	const uintptr_t end_p = (uintptr_t)_etext;
+	const ptrdiff_t depth = (ptrdiff_t)end_p - (ptrdiff_t)start_p;
+
+	ret = arm64_b_or_bl_patch(start_p, depth, target, (uintptr_t)&ksu_slow_avc_audit_overloaded);
+	if (ret != -ERANGE)
+		return;
+
+	uintptr_t trampoline = create_landing_pad_kernel((uintptr_t)&ksu_slow_avc_audit_overloaded);
+	if (!!trampoline)
+		ret = arm64_b_or_bl_patch(start_p, depth, target, trampoline);
+	return;
 }
 
 #undef SLOW_AVC_AUDIT_TYPE_4
