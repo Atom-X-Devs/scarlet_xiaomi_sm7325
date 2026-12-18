@@ -220,7 +220,7 @@ static inline unsigned long zone_page_state_snapshot(struct zone *zone,
 #ifdef CONFIG_SMP
 	int cpu;
 	for_each_online_cpu(cpu)
-		x += per_cpu_ptr(zone->pageset, cpu)->vm_stat_diff[item];
+		x += data_race(per_cpu_ptr(zone->pageset, cpu)->vm_stat_diff[item]);
 
 	if (x < 0)
 		x = 0;

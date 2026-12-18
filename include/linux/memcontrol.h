@@ -649,7 +649,7 @@ static inline unsigned long memcg_page_state_local(struct mem_cgroup *memcg,
 	int cpu;
 
 	for_each_possible_cpu(cpu)
-		x += per_cpu(memcg->vmstats_local->stat[idx], cpu);
+		x += data_race(per_cpu(memcg->vmstats_local->stat[idx], cpu));
 #ifdef CONFIG_SMP
 	if (x < 0)
 		x = 0;
@@ -731,7 +731,7 @@ static inline unsigned long lruvec_page_state_local(struct lruvec *lruvec,
 
 	pn = container_of(lruvec, struct mem_cgroup_per_node, lruvec);
 	for_each_possible_cpu(cpu)
-		x += per_cpu(pn->lruvec_stat_local->count[idx], cpu);
+		x += data_race(per_cpu(pn->lruvec_stat_local->count[idx], cpu));
 #ifdef CONFIG_SMP
 	if (x < 0)
 		x = 0;
