@@ -102,7 +102,7 @@ static inline bool node_clear_mark(struct xa_node *node, unsigned int offset,
 
 static inline bool node_any_mark(struct xa_node *node, xa_mark_t mark)
 {
-	return !bitmap_empty(node_marks(node, mark), XA_CHUNK_SIZE);
+	return data_race(!bitmap_empty(node_marks(node, mark), XA_CHUNK_SIZE));
 }
 
 static inline void node_mark_all(struct xa_node *node, xa_mark_t mark)
