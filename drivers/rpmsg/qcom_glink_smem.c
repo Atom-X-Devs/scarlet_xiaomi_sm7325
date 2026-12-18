@@ -50,7 +50,7 @@ struct glink_smem_pipe {
 static void glink_smem_rx_reset(struct qcom_glink_pipe *np)
 {
 	struct glink_smem_pipe *pipe = to_smem_pipe(np);
-	*pipe->tail = 0;
+	data_race(*pipe->tail = 0);
 }
 
 static size_t glink_smem_rx_avail(struct qcom_glink_pipe *np)
@@ -74,8 +74,8 @@ static size_t glink_smem_rx_avail(struct qcom_glink_pipe *np)
 		pipe->native.length = len;
 	}
 
-	head = le32_to_cpu(*pipe->head);
-	tail = le32_to_cpu(*pipe->tail);
+	head = data_race(le32_to_cpu(*pipe->head));
+	tail = data_race(le32_to_cpu(*pipe->tail));
 
 	if (head < tail)
 		len = pipe->native.length - tail + head;
@@ -95,7 +95,7 @@ static void glink_smem_rx_peak(struct qcom_glink_pipe *np,
 	size_t len;
 	u32 tail;
 
-	tail = le32_to_cpu(*pipe->tail);
+	tail = data_race(le32_to_cpu(*pipe->tail));
 
 	if (WARN_ON_ONCE(tail > pipe->native.length))
 		return;
@@ -118,19 +118,19 @@ static void glink_smem_rx_advance(struct qcom_glink_pipe *np,
 	struct glink_smem_pipe *pipe = to_smem_pipe(np);
 	u32 tail;
 
-	tail = le32_to_cpu(*pipe->tail);
+	tail = data_race(le32_to_cpu(*pipe->tail));
 
 	tail += count;
 	if (tail >= pipe->native.length)
 		tail %= pipe->native.length;
 
-	*pipe->tail = cpu_to_le32(tail);
+	data_race(*pipe->tail = cpu_to_le32(tail));
 }
 
 static void glink_smem_tx_reset(struct qcom_glink_pipe *np)
 {
 	struct glink_smem_pipe *pipe = to_smem_pipe(np);
-	*pipe->head = 0;
+	data_race(*pipe->head = 0);
 }
 
 static size_t glink_smem_tx_avail(struct qcom_glink_pipe *np)
@@ -140,8 +140,8 @@ static size_t glink_smem_tx_avail(struct qcom_glink_pipe *np)
 	u32 tail;
 	u32 avail;
 
-	head = le32_to_cpu(*pipe->head);
-	tail = le32_to_cpu(*pipe->tail);
+	head = data_race(le32_to_cpu(*pipe->head));
+	tail = data_race(le32_to_cpu(*pipe->tail));
 
 	if (tail <= head)
 		avail = pipe->native.length - head + tail;
@@ -189,7 +189,7 @@ static void glink_smem_tx_write(struct qcom_glink_pipe *glink_pipe,
 	struct glink_smem_pipe *pipe = to_smem_pipe(glink_pipe);
 	unsigned int head;
 
-	head = le32_to_cpu(*pipe->head);
+	head = data_race(le32_to_cpu(*pipe->head));
 
 	head = glink_smem_tx_write_one(pipe, head, hdr, hlen);
 	head = glink_smem_tx_write_one(pipe, head, data, dlen);
@@ -202,7 +202,7 @@ static void glink_smem_tx_write(struct qcom_glink_pipe *glink_pipe,
 	/* Ensure ordering of fifo and head update */
 	wmb();
 
-	*pipe->head = cpu_to_le32(head);
+	data_race(*pipe->head = cpu_to_le32(head));
 }
 
 static void qcom_glink_smem_release(struct device *dev)
@@ -303,8 +303,8 @@ struct qcom_glink *qcom_glink_smem_register(struct device *parent,
 	tx_pipe->native.write = glink_smem_tx_write;
 	tx_pipe->remote_pid = remote_pid;
 
-	*rx_pipe->tail = 0;
-	*tx_pipe->head = 0;
+	data_race(*rx_pipe->tail = 0);
+	data_race(*tx_pipe->head = 0);
 
 	glink = qcom_glink_native_probe(dev,
 					GLINK_FEATURE_INTENT_REUSE,
