@@ -86,8 +86,8 @@ static void wb_timestamp(struct rq_wb *rwb, unsigned long *var)
 	if (rwb_enabled(rwb)) {
 		const unsigned long cur = jiffies;
 
-		if (cur != *var)
-			*var = cur;
+		if (data_race(cur != *var))
+			data_race(*var = cur);
 	}
 }
 
@@ -188,15 +188,15 @@ static void wbt_done(struct rq_qos *rqos, struct request *rq)
 	struct rq_wb *rwb = RQWB(rqos);
 
 	if (!wbt_is_tracked(rq)) {
-		if (rwb->sync_cookie == rq) {
-			rwb->sync_issue = 0;
-			rwb->sync_cookie = NULL;
+		if (data_race(rwb->sync_cookie == rq)) {
+			data_race(rwb->sync_issue = 0);
+			data_race(rwb->sync_cookie = NULL);
 		}
 
 		if (wbt_is_read(rq))
 			wb_timestamp(rwb, &rwb->last_comp);
 	} else {
-		WARN_ON_ONCE(rq == rwb->sync_cookie);
+		WARN_ON_ONCE(data_race(rq == rwb->sync_cookie));
 		__wbt_done(rqos, wbt_flags(rq));
 	}
 	wbt_clear_state(rq);
@@ -218,7 +218,7 @@ static u64 rwb_sync_issue_lat(struct rq_wb *rwb)
 {
 	u64 now, issue = READ_ONCE(rwb->sync_issue);
 
-	if (!issue || !rwb->sync_cookie)
+	if (!issue || !data_race(rwb->sync_cookie))
 		return 0;
 
 	now = ktime_to_ns(ktime_get());
@@ -450,8 +450,8 @@ static bool close_io(struct rq_wb *rwb)
 {
 	const unsigned long now = jiffies;
 
-	return time_before(now, rwb->last_issue + HZ / 10) ||
-		time_before(now, rwb->last_comp + HZ / 10);
+	return data_race(time_before(now, rwb->last_issue + HZ / 10) ||
+		time_before(now, rwb->last_comp + HZ / 10));
 }
 
 #define REQ_HIPRIO	(REQ_SYNC | REQ_META | REQ_PRIO)
@@ -615,9 +615,9 @@ static void wbt_issue(struct rq_qos *rqos, struct request *rq)
 	 * so it's important we never dereference it. We only use the address to
 	 * compare with, which is why we store the sync_issue time locally.
 	 */
-	if (wbt_is_read(rq) && !rwb->sync_issue) {
-		rwb->sync_cookie = rq;
-		rwb->sync_issue = rq->io_start_time_ns;
+	if (wbt_is_read(rq) && !data_race(rwb->sync_issue)) {
+		data_race(rwb->sync_cookie = rq);
+		data_race(rwb->sync_issue = rq->io_start_time_ns);
 	}
 }
 
@@ -626,9 +626,9 @@ static void wbt_requeue(struct rq_qos *rqos, struct request *rq)
 	struct rq_wb *rwb = RQWB(rqos);
 	if (!rwb_enabled(rwb))
 		return;
-	if (rq == rwb->sync_cookie) {
-		rwb->sync_issue = 0;
-		rwb->sync_cookie = NULL;
+	if (data_race(rq == rwb->sync_cookie)) {
+		data_race(rwb->sync_issue = 0);
+		data_race(rwb->sync_cookie = NULL);
 	}
 }
 
