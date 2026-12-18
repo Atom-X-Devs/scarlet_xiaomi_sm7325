@@ -33,7 +33,7 @@ extern unsigned int adreno_drawobj_timeout;
  */
 struct adreno_dispatcher_drawqueue {
 	struct kgsl_drawobj_cmd *cmd_q[ADRENO_DISPATCH_DRAWQUEUE_SIZE];
-	unsigned int inflight;
+	atomic_t inflight;
 	unsigned int head;
 	unsigned int tail;
 	int active_context_count;
@@ -72,7 +72,7 @@ struct adreno_dispatcher {
 	unsigned long priv;
 	struct timer_list timer;
 	struct timer_list fault_timer;
-	unsigned int inflight;
+	atomic_t inflight;
 	atomic_t fault;
 	/** @jobs - Array of dispatch job lists for each priority level */
 	struct llist_head jobs[16];
