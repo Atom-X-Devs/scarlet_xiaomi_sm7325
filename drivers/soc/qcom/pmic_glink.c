@@ -537,7 +537,7 @@ static int pmic_glink_rpmsg_probe(struct rpmsg_device *rpdev)
 	dev_set_drvdata(&rpdev->dev, pgdev);
 	pgdev->rpdev = rpdev;
 	atomic_set(&pgdev->state, 1);
-	schedule_work(&pgdev->init_work);
+	queue_work(system_power_efficient_wq, &pgdev->init_work);
 	pr_debug("%s probed\n", rpdev->id.name);
 
 	return 0;
