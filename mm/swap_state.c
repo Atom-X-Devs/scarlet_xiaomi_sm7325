@@ -89,7 +89,7 @@ unsigned long total_swapcache_pages(void)
 		nr = nr_swapper_spaces[i];
 		spaces = swapper_spaces[i];
 		for (j = 0; j < nr; j++)
-			ret += spaces[j].nrpages;
+			ret += data_race(spaces[j].nrpages);
 		put_swap_device(si);
 	}
 	return ret;
@@ -137,7 +137,7 @@ int add_to_swap_cache(struct page *page, swp_entry_t entry, gfp_t gfp)
 			xas_store(&xas, page);
 			xas_next(&xas);
 		}
-		address_space->nrpages += nr;
+		data_race(address_space->nrpages += nr);
 		__mod_node_page_state(page_pgdat(page), NR_FILE_PAGES, nr);
 		ADD_CACHE_INFO(add_total, nr);
 unlock:
@@ -174,7 +174,7 @@ void __delete_from_swap_cache(struct page *page, swp_entry_t entry)
 		xas_next(&xas);
 	}
 	ClearPageSwapCache(page);
-	address_space->nrpages -= nr;
+	data_race(address_space->nrpages -= nr);
 	__mod_node_page_state(page_pgdat(page), NR_FILE_PAGES, -nr);
 	ADD_CACHE_INFO(del_total, nr);
 }
