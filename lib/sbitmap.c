@@ -20,7 +20,7 @@ static inline bool sbitmap_deferred_clear(struct sbitmap *sb, int index)
 
 	spin_lock_irqsave(&sb->map[index].swap_lock, flags);
 
-	if (!sb->map[index].cleared)
+	if (!data_race(sb->map[index].cleared))
 		goto out_unlock;
 
 	/*
@@ -32,7 +32,7 @@ static inline bool sbitmap_deferred_clear(struct sbitmap *sb, int index)
 	 * Now clear the masked bits in our free word
 	 */
 	do {
-		val = sb->map[index].word;
+		val = data_race(sb->map[index].word);
 	} while (cmpxchg(&sb->map[index].word, val, val & ~mask) != val);
 
 	ret = true;
@@ -111,7 +111,7 @@ static int __sbitmap_get_word(unsigned long *word, unsigned long depth,
 	int nr;
 
 	while (1) {
-		nr = find_next_zero_bit(word, depth, hint);
+		nr = data_race(find_next_zero_bit(word, depth, hint));
 		if (unlikely(nr >= depth)) {
 			/*
 			 * We started with an offset, and we didn't reset the
@@ -229,7 +229,7 @@ bool sbitmap_any_bit_set(const struct sbitmap *sb)
 	unsigned int i;
 
 	for (i = 0; i < sb->map_nr; i++) {
-		if (sb->map[i].word & ~sb->map[i].cleared)
+		if (data_race(sb->map[i].word & ~sb->map[i].cleared))
 			return true;
 	}
 	return false;
@@ -242,7 +242,7 @@ bool sbitmap_any_bit_clear(const struct sbitmap *sb)
 
 	for (i = 0; i < sb->map_nr; i++) {
 		const struct sbitmap_word *word = &sb->map[i];
-		unsigned long mask = word->word & ~word->cleared;
+		unsigned long mask = data_race(word->word & ~word->cleared);
 		unsigned long ret;
 
 		ret = find_first_zero_bit(&mask, word->depth);
@@ -261,9 +261,9 @@ static unsigned int __sbitmap_weight(const struct sbitmap *sb, bool set)
 		const struct sbitmap_word *word = &sb->map[i];
 
 		if (set)
-			weight += bitmap_weight(&word->word, word->depth);
+			weight += data_race(bitmap_weight(&word->word, word->depth));
 		else
-			weight += bitmap_weight(&word->cleared, word->depth);
+			weight += data_race(bitmap_weight(&word->cleared, word->depth));
 	}
 	return weight;
 }
