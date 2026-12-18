@@ -5392,7 +5392,7 @@ retry:
 
 		if (t_from)
 			binder_thread_dec_tmpref(t_from);
-		t->buffer->allow_user_free = 1;
+		data_race(t->buffer->allow_user_free = 1);
 		if (cmd != BR_REPLY && !(t->flags & TF_ONE_WAY)) {
 			binder_inner_proc_lock(thread->proc);
 			t->to_parent = thread->transaction_stack;
