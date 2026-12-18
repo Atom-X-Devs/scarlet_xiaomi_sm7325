@@ -2835,30 +2835,30 @@ static inline void *mtree_range_walk(struct ma_state *mas)
 		node = mte_to_node(next);
 		type = mte_node_type(next);
 		pivots = ma_pivots(node, type);
-		end = ma_data_end(node, type, pivots, max);
+		end = data_race(ma_data_end(node, type, pivots, max));
 		if (unlikely(ma_dead_node(node)))
 			goto dead_node;
 
-		if (pivots[offset] >= mas->index) {
+		if (data_race(pivots[offset]) >= mas->index) {
 			prev_max = max;
 			prev_min = min;
-			max = pivots[offset];
+			max = data_race(pivots[offset]);
 			goto next;
 		}
 
 		do {
 			offset++;
-		} while ((offset < end) && (pivots[offset] < mas->index));
+		} while ((offset < end) && data_race(pivots[offset]) < mas->index);
 
 		prev_min = min;
-		min = pivots[offset - 1] + 1;
+		min = data_race(pivots[offset - 1]) + 1;
 		prev_max = max;
-		if (likely(offset < end && pivots[offset]))
-			max = pivots[offset];
+		if (likely(offset < end && data_race(pivots[offset])))
+			max = data_race(pivots[offset]);
 
 next:
 		slots = ma_slots(node, type);
-		next = mt_slot(mas->tree, slots, offset);
+		next = data_race(mt_slot(mas->tree, slots, offset));
 		if (unlikely(ma_dead_node(node)))
 			goto dead_node;
 	} while (!ma_is_leaf(type));
@@ -3795,18 +3795,18 @@ static inline void *mtree_lookup_walk(struct ma_state *mas)
 		node = mte_to_node(next);
 		type = mte_node_type(next);
 		pivots = ma_pivots(node, type);
-		end = ma_data_end(node, type, pivots, max);
+		end = data_race(ma_data_end(node, type, pivots, max));
 		if (unlikely(ma_dead_node(node)))
 			goto dead_node;
 		do {
-			if (pivots[offset] >= mas->index) {
-				max = pivots[offset];
+			if (data_race(pivots[offset]) >= mas->index) {
+				max = data_race(pivots[offset]);
 				break;
 			}
 		} while (++offset < end);
 
 		slots = ma_slots(node, type);
-		next = mt_slot(mas->tree, slots, offset);
+		next = data_race(mt_slot(mas->tree, slots, offset));
 		if (unlikely(ma_dead_node(node)))
 			goto dead_node;
 	} while (!ma_is_leaf(type));
