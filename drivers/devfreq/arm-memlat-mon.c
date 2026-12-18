@@ -53,7 +53,7 @@ struct event_data {
 	struct perf_event	*pevent;
 	unsigned long		prev_count;
 	unsigned long		last_delta;
-	u64			cached_total_count;
+	atomic64_t		cached_total_count;
 };
 
 struct cpu_data {
@@ -170,9 +170,9 @@ static inline void read_event(struct event_data *event)
 			!per_cpu(cpu_is_hp, event->pevent->cpu)) {
 		total = perf_event_read_value(event->pevent, &enabled,
 								&running);
-		event->cached_total_count = total;
+		atomic64_set(&event->cached_total_count, total);
 	} else {
-		total = event->cached_total_count;
+		total = atomic64_read(&event->cached_total_count);
 	}
 	event->last_delta = total - event->prev_count;
 	event->prev_count = total;
@@ -258,7 +258,7 @@ static void delete_event(struct event_data *event)
 {
 	event->prev_count = 0;
 	event->last_delta = 0;
-	event->cached_total_count = 0;
+	atomic64_set(&event->cached_total_count, 0);
 	if (event->pevent) {
 		perf_event_release_kernel(event->pevent);
 		event->pevent = NULL;
@@ -479,9 +479,14 @@ static int memlat_idle_read_events(unsigned int cpu)
 
 	common_evs = to_common_evs(cpu_grp, cpu);
 	for (i = 0; i < NUM_COMMON_EVS; i++) {
-		if (common_evs[i].pevent)
+		u64 total_count = 0;
+
+		if (common_evs[i].pevent) {
 			ret = perf_event_read_local(common_evs[i].pevent,
-				&common_evs[i].cached_total_count, NULL, NULL);
+				&total_count, NULL, NULL);
+			atomic64_set(&common_evs[i].cached_total_count,
+				     total_count);
+		}
 	}
 
 	for (i = 0; i < cpu_grp->num_mons; i++) {
@@ -492,9 +497,14 @@ static int memlat_idle_read_events(unsigned int cpu)
 		}
 
 		idx = cpu - cpumask_first(&mon->cpus);
-		if (mon->miss_ev[idx].pevent)
+		if (mon->miss_ev[idx].pevent) {
+			u64 total_count = 0;
+
 			ret = perf_event_read_local(mon->miss_ev[idx].pevent,
-			&mon->miss_ev[idx].cached_total_count, NULL, NULL);
+				&total_count, NULL, NULL);
+			atomic64_set(&mon->miss_ev[idx].cached_total_count,
+				     total_count);
+		}
 	}
 exit:
 	spin_unlock_irqrestore(&cpu_grp->mon_active_lock, flags);
