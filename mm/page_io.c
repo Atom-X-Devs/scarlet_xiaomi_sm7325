@@ -192,8 +192,9 @@ static bool swap_sched_async_compress(struct page *page)
 
 	sis = page_swap_info(page);
 	if (data_race(sis->flags & SWP_SYNCHRONOUS_IO)) {
-		if (kfifo_avail(&pgdat->kcompress_fifo) >= sizeof(page) &&
-			kfifo_in(&pgdat->kcompress_fifo, &page, sizeof(page))) {
+		if (kfifo_in_spinlocked(&pgdat->kcompress_fifo, &page,
+					sizeof(page),
+					&pgdat->kcompress_fifo_lock)) {
 			wake_up_interruptible(&pgdat->kcompressd_wait);
 			return true;
 		}
@@ -234,6 +235,18 @@ out:
 	return ret;
 }
 
+static bool kcompress_fifo_empty(pg_data_t *pgdat)
+{
+	bool empty;
+	unsigned long flags;
+
+	spin_lock_irqsave(&pgdat->kcompress_fifo_lock, flags);
+	empty = kfifo_is_empty(&pgdat->kcompress_fifo);
+	spin_unlock_irqrestore(&pgdat->kcompress_fifo_lock, flags);
+
+	return empty;
+}
+
 int kcompressd(void *p)
 {
 	pg_data_t *pgdat = (pg_data_t *)p;
@@ -248,10 +261,12 @@ int kcompressd(void *p)
 
 	while (!kthread_should_stop()) {
 		wait_event_interruptible(pgdat->kcompressd_wait,
-				!kfifo_is_empty(&pgdat->kcompress_fifo));
+				!kcompress_fifo_empty(pgdat));
 
-		while (!kfifo_is_empty(&pgdat->kcompress_fifo)) {
-			if (kfifo_out(&pgdat->kcompress_fifo, &page, sizeof(page))) {
+		while (!kcompress_fifo_empty(pgdat)) {
+			if (kfifo_out_spinlocked(&pgdat->kcompress_fifo, &page,
+					sizeof(page),
+					&pgdat->kcompress_fifo_lock)) {
 				__swap_writepage(page, &wbc);
 			}
 		}
