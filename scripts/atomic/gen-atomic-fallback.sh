@@ -167,38 +167,38 @@ gen_try_cmpxchg_fallback()
 	local order="$1"; shift;
 
 cat <<EOF
-#ifndef try_cmpxchg${order}
-#define try_cmpxchg${order}(_ptr, _oldp, _new) \\
+#ifndef ${ARCH}try_cmpxchg${order}
+#define ${ARCH}try_cmpxchg${order}(_ptr, _oldp, _new) \\
 ({ \\
 	typeof(*(_ptr)) *___op = (_oldp), ___o = *___op, ___r; \\
-	___r = cmpxchg${order}((_ptr), ___o, (_new)); \\
+	___r = ${ARCH}cmpxchg${order}((_ptr), ___o, (_new)); \\
 	if (unlikely(___r != ___o)) \\
 		*___op = ___r; \\
 	likely(___r == ___o); \\
 })
-#endif /* try_cmpxchg${order} */
+#endif /* ${ARCH}try_cmpxchg${order} */
 
 EOF
 }
 
 gen_try_cmpxchg_fallbacks()
 {
-	printf "#ifndef try_cmpxchg_relaxed\n"
-	printf "#ifdef try_cmpxchg\n"
+	printf "#ifndef ${ARCH}try_cmpxchg_relaxed\n"
+	printf "#ifdef ${ARCH}try_cmpxchg\n"
 
-	gen_basic_fallbacks "try_cmpxchg"
+	gen_basic_fallbacks "${ARCH}try_cmpxchg"
 
-	printf "#endif /* try_cmpxchg */\n\n"
+	printf "#endif /* ${ARCH}try_cmpxchg */\n\n"
 
 	for order in "" "_acquire" "_release" "_relaxed"; do
 		gen_try_cmpxchg_fallback "${order}"
 	done
 
-	printf "#else /* try_cmpxchg_relaxed */\n"
+	printf "#else /* ${ARCH}try_cmpxchg_relaxed */\n"
 
-	gen_order_fallbacks "try_cmpxchg"
+	gen_order_fallbacks "${ARCH}try_cmpxchg"
 
-	printf "#endif /* try_cmpxchg_relaxed */\n\n"
+	printf "#endif /* ${ARCH}try_cmpxchg_relaxed */\n\n"
 }
 
 cat << EOF

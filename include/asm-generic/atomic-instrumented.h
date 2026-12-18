@@ -1754,8 +1754,8 @@ atomic64_dec_if_positive(atomic64_t *v)
 ({ \
 	typeof(ptr) __ai_ptr = (ptr); \
 	typeof(oldp) __ai_oldp = (oldp); \
-	kasan_check_write(__ai_ptr, sizeof(*__ai_ptr)); \
-	kasan_check_write(__ai_oldp, sizeof(*__ai_oldp)); \
+	instrument_atomic_write(__ai_ptr, sizeof(*__ai_ptr)); \
+	instrument_atomic_write(__ai_oldp, sizeof(*__ai_oldp)); \
 	arch_try_cmpxchg(__ai_ptr, __ai_oldp, __VA_ARGS__); \
 })
 #endif
@@ -1765,8 +1765,8 @@ atomic64_dec_if_positive(atomic64_t *v)
 ({ \
 	typeof(ptr) __ai_ptr = (ptr); \
 	typeof(oldp) __ai_oldp = (oldp); \
-	kasan_check_write(__ai_ptr, sizeof(*__ai_ptr)); \
-	kasan_check_write(__ai_oldp, sizeof(*__ai_oldp)); \
+	instrument_atomic_write(__ai_ptr, sizeof(*__ai_ptr)); \
+	instrument_atomic_write(__ai_oldp, sizeof(*__ai_oldp)); \
 	arch_try_cmpxchg_acquire(__ai_ptr, __ai_oldp, __VA_ARGS__); \
 })
 #endif
@@ -1776,8 +1776,8 @@ atomic64_dec_if_positive(atomic64_t *v)
 ({ \
 	typeof(ptr) __ai_ptr = (ptr); \
 	typeof(oldp) __ai_oldp = (oldp); \
-	kasan_check_write(__ai_ptr, sizeof(*__ai_ptr)); \
-	kasan_check_write(__ai_oldp, sizeof(*__ai_oldp)); \
+	instrument_atomic_write(__ai_ptr, sizeof(*__ai_ptr)); \
+	instrument_atomic_write(__ai_oldp, sizeof(*__ai_oldp)); \
 	arch_try_cmpxchg_release(__ai_ptr, __ai_oldp, __VA_ARGS__); \
 })
 #endif
@@ -1787,8 +1787,8 @@ atomic64_dec_if_positive(atomic64_t *v)
 ({ \
 	typeof(ptr) __ai_ptr = (ptr); \
 	typeof(oldp) __ai_oldp = (oldp); \
-	kasan_check_write(__ai_ptr, sizeof(*__ai_ptr)); \
-	kasan_check_write(__ai_oldp, sizeof(*__ai_oldp)); \
+	instrument_atomic_write(__ai_ptr, sizeof(*__ai_ptr)); \
+	instrument_atomic_write(__ai_oldp, sizeof(*__ai_oldp)); \
 	arch_try_cmpxchg_relaxed(__ai_ptr, __ai_oldp, __VA_ARGS__); \
 })
 #endif
@@ -1830,4 +1830,4 @@ atomic64_dec_if_positive(atomic64_t *v)
 })
 
 #endif /* _ASM_GENERIC_ATOMIC_INSTRUMENTED_H */
-// bf93059055956d689d9fe34b0aa09cac5d82085d
+// f0f7bac06667480d3fe32063b1253701ec48be38
