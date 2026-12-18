@@ -790,9 +790,9 @@ static bool ssg_has_work(struct blk_mq_hw_ctx *hctx)
 {
 	struct ssg_data *ssg = hctx->queue->elevator->elevator_data;
 
-	return !list_empty_careful(&ssg->dispatch) ||
+	return data_race(!list_empty_careful(&ssg->dispatch) ||
 		!list_empty_careful(&ssg->fifo_list[0]) ||
-		!list_empty_careful(&ssg->fifo_list[1]);
+		!list_empty_careful(&ssg->fifo_list[1]));
 }
 
 /*
