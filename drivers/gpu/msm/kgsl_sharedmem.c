@@ -892,7 +892,7 @@ kgsl_sharedmem_readl(const struct kgsl_memdesc *memdesc,
 	 */
 	rmb();
 	src = (uint32_t *)(memdesc->hostptr + offsetbytes);
-	*dst = *src;
+	*dst = data_race(*src);
 	return 0;
 }
 
