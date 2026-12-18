@@ -773,6 +773,10 @@ static struct request *attempt_merge(struct request_queue *q,
 	if (req->ioprio != next->ioprio)
 		return NULL;
 
+	if (q->elevator && q->elevator->type->ops.allow_request_merge &&
+	    !q->elevator->type->ops.allow_request_merge(req, next))
+		return NULL;
+
 	/*
 	 * If we are allowed to merge, then append bio list
 	 * from next to rq and release next. merge_requests_fn
