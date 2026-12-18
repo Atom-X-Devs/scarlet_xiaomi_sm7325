@@ -67,7 +67,7 @@ static int blk_mq_poll_stats_bkt(const struct request *rq)
  */
 static bool blk_mq_hctx_has_pending(struct blk_mq_hw_ctx *hctx)
 {
-	return !list_empty_careful(&hctx->dispatch) ||
+	return !data_race(list_empty_careful(&hctx->dispatch)) ||
 		sbitmap_any_bit_set(&hctx->ctx_map) ||
 			blk_mq_sched_has_work(hctx);
 }
@@ -350,7 +350,7 @@ static struct request *blk_mq_rq_ctx_init(struct blk_mq_alloc_data *data,
 	rq->end_io = NULL;
 	rq->end_io_data = NULL;
 
-	data->ctx->rq_dispatched[op_is_sync(op)]++;
+	data_race(data->ctx->rq_dispatched[op_is_sync(op)]++);
 	refcount_set(&rq->ref, 1);
 	return rq;
 }
@@ -417,7 +417,7 @@ static struct request *blk_mq_get_request(struct request_queue *q,
 			rq->rq_flags |= RQF_ELVPRIV;
 		}
 	}
-	data->hctx->queued++;
+	data_race(data->hctx->queued++);
 	return rq;
 }
 
@@ -1336,7 +1336,7 @@ bool blk_mq_dispatch_rq_list(struct request_queue *q, struct list_head *list,
 		queued++;
 	} while (!list_empty(list));
 
-	hctx->dispatched[queued_to_index(queued)]++;
+	data_race(hctx->dispatched[queued_to_index(queued)]++);
 
 	/*
 	 * Any items that need requeuing? Stuff them into hctx->dispatch,
