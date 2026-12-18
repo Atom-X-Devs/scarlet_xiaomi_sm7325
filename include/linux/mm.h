@@ -1338,7 +1338,7 @@ vm_fault_t finish_mkwrite_fault(struct vm_fault *vmf);
 
 static inline enum zone_type page_zonenum(const struct page *page)
 {
-	return (page->flags >> ZONES_PGSHIFT) & ZONES_MASK;
+	return (READ_ONCE(page->flags) >> ZONES_PGSHIFT) & ZONES_MASK;
 }
 
 #ifdef CONFIG_ZONE_DEVICE
@@ -1478,7 +1478,7 @@ void put_user_pages(struct page **pages, unsigned long npages);
  */
 static inline int page_zone_id(struct page *page)
 {
-	return (page->flags >> ZONEID_PGSHIFT) & ZONEID_MASK;
+	return (READ_ONCE(page->flags) >> ZONEID_PGSHIFT) & ZONEID_MASK;
 }
 
 #ifdef NODE_NOT_IN_PAGE_FLAGS
@@ -1488,7 +1488,7 @@ static inline int page_to_nid(const struct page *page)
 {
 	struct page *p = (struct page *)page;
 
-	return (PF_POISONED_CHECK(p)->flags >> NODES_PGSHIFT) & NODES_MASK;
+	return (READ_ONCE(PF_POISONED_CHECK(p)->flags) >> NODES_PGSHIFT) & NODES_MASK;
 }
 #endif
 
@@ -1546,7 +1546,7 @@ static inline void page_cpupid_reset_last(struct page *page)
 #else
 static inline int page_cpupid_last(struct page *page)
 {
-	return (page->flags >> LAST_CPUPID_PGSHIFT) & LAST_CPUPID_MASK;
+	return (READ_ONCE(page->flags) >> LAST_CPUPID_PGSHIFT) & LAST_CPUPID_MASK;
 }
 
 extern int page_cpupid_xchg_last(struct page *page, int cpupid);
@@ -1614,7 +1614,7 @@ static inline u8 page_kasan_tag(const struct page *page)
 {
 	u8 tag;
 
-	tag = (page->flags >> KASAN_TAG_PGSHIFT) & KASAN_TAG_MASK;
+	tag = (READ_ONCE(page->flags) >> KASAN_TAG_PGSHIFT) & KASAN_TAG_MASK;
 	tag ^= 0xff;
 
 	return tag;
@@ -1660,7 +1660,7 @@ static inline void set_page_section(struct page *page, unsigned long section)
 
 static inline unsigned long page_to_section(const struct page *page)
 {
-	return (page->flags >> SECTIONS_PGSHIFT) & SECTIONS_MASK;
+	return (READ_ONCE(page->flags) >> SECTIONS_PGSHIFT) & SECTIONS_MASK;
 }
 #endif
 

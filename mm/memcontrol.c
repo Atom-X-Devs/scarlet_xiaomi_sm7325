@@ -3494,7 +3494,7 @@ static void memcg_flush_percpu_vmstats(struct mem_cgroup *memcg)
 
 	for_each_online_cpu(cpu)
 		for (i = 0; i < MEMCG_NR_STAT; i++)
-			stat[i] += per_cpu(memcg->vmstats_percpu->stat[i], cpu);
+			stat[i] += data_race(per_cpu(memcg->vmstats_percpu->stat[i], cpu));
 
 	for (mi = memcg; mi; mi = parent_mem_cgroup(mi))
 		for (i = 0; i < MEMCG_NR_STAT; i++)
@@ -4431,7 +4431,7 @@ static unsigned long memcg_exact_page_state(struct mem_cgroup *memcg, int idx)
 	int cpu;
 
 	for_each_online_cpu(cpu)
-		x += per_cpu_ptr(memcg->vmstats_percpu, cpu)->stat[idx];
+		x += data_race(per_cpu_ptr(memcg->vmstats_percpu, cpu)->stat[idx]);
 	if (x < 0)
 		x = 0;
 	return x;
