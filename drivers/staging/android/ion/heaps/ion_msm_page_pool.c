@@ -189,10 +189,10 @@ void ion_msm_page_pool_free_immediate(struct ion_msm_page_pool *pool,
 
 int ion_msm_page_pool_total(struct ion_msm_page_pool *pool, bool high)
 {
-	int count = pool->low_count;
+	int count = data_race(pool->low_count);
 
 	if (high)
-		count += pool->high_count;
+		count += data_race(pool->high_count);
 
 	return count << pool->order;
 }
