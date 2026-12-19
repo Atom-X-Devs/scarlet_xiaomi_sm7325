@@ -362,7 +362,7 @@ static bool memlat_grp_quiet(struct memlat_cpu_grp *cpu_grp)
 				put_cpu();
 				return false;
 			}
-		} else if (!per_cpu(cpu_is_idle, cpu) ||
+		} else if (!READ_ONCE(*per_cpu_ptr(&cpu_is_idle, cpu)) ||
 			   to_common_evs(cpu_grp, cpu)[CYC_IDX].last_delta) {
 			put_cpu();
 			return false;
@@ -644,7 +644,7 @@ static int memlat_idle_notif(struct notifier_block *nb, unsigned long action,
 		smp_store_release(this_cpu_ptr(&cpu_is_idle), true);
 		break;
 	case IDLE_END:
-		__this_cpu_write(cpu_is_idle, false);
+		WRITE_ONCE(*this_cpu_ptr(&cpu_is_idle), false);
 		/* Barrier here to pair with atomic_xchg() in memlat_try_pause() */
 		smp_mb();
 		cpu_grp = this_cpu_read(per_cpu_grp);
