@@ -1037,7 +1037,7 @@ static void f2fs_submit_discard_endio(struct bio *bio)
 		dc->error = blk_status_to_errno(bio->bi_status);
 	dc->bio_ref--;
 	if (!dc->bio_ref && dc->state == D_SUBMIT) {
-		dc->state = D_DONE;
+		WRITE_ONCE(dc->state, D_DONE);
 		complete_all(&dc->wait);
 	}
 	spin_unlock_irqrestore(&dc->lock, flags);
@@ -1604,7 +1604,7 @@ next:
 			continue;
 		if (dc->len < dpolicy->granularity)
 			continue;
-		if (dc->state == D_DONE && !dc->ref) {
+		if (READ_ONCE(dc->state) == D_DONE && !dc->ref) {
 			wait_for_completion_io(&dc->wait);
 			if (!dc->error)
 				trimmed += dc->len;
