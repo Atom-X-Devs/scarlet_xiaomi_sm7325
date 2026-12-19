@@ -106,7 +106,7 @@ static inline bool cgroup_freezing(struct task_struct *task)
  */
 static inline void freezer_do_not_count(void)
 {
-	current->flags |= PF_FREEZER_SKIP;
+	data_race(current->flags |= PF_FREEZER_SKIP);
 }
 
 /**
@@ -118,7 +118,7 @@ static inline void freezer_do_not_count(void)
  */
 static inline void freezer_count(void)
 {
-	current->flags &= ~PF_FREEZER_SKIP;
+	data_race(current->flags &= ~PF_FREEZER_SKIP);
 	/*
 	 * If freezing is in progress, the following paired with smp_mb()
 	 * in freezer_should_skip() ensures that either we see %true
@@ -131,7 +131,7 @@ static inline void freezer_count(void)
 /* DO NOT ADD ANY NEW CALLERS OF THIS FUNCTION */
 static inline void freezer_count_unsafe(void)
 {
-	current->flags &= ~PF_FREEZER_SKIP;
+	data_race(current->flags &= ~PF_FREEZER_SKIP);
 	smp_mb();
 	try_to_freeze_unsafe();
 }
