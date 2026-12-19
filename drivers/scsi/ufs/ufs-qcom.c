@@ -2003,7 +2003,7 @@ static int ufs_qcom_unvote_qos_all(struct ufs_hba *hba)
 	qcg = ufs_qos_req->qcg;
 	for (i = 0; i < ufs_qos_req->num_groups; i++, qcg++) {
 		flush_work(&qcg->vwork);
-		if (!qcg->voted)
+		if (!READ_ONCE(qcg->voted))
 			continue;
 		err = ufs_qcom_update_qos_constraints(qcg, QOS_MAX);
 		if (err)
@@ -2543,9 +2543,9 @@ static int ufs_qcom_update_qos_constraints(struct qos_cpu_group *qcg,
 		++qos_req;
 	}
 	if (type == QOS_MAX)
-		qcg->voted = false;
+		WRITE_ONCE(qcg->voted, false);
 	else
-		qcg->voted = true;
+		WRITE_ONCE(qcg->voted, true);
 	qcg->curr_vote = vote;
 	return 0;
 }
@@ -2565,7 +2565,7 @@ static void ufs_qcom_qos(struct ufs_hba *hba, int tag, bool is_scsi_cmd)
 	if (!qcg)
 		return;
 
-	if (qcg->voted) {
+	if (READ_ONCE(qcg->voted)) {
 		dev_dbg(qcg->host->hba->dev, "%s: qcg: 0x%08x | Mask: 0x%08x - Already voted - return\n",
 			__func__, qcg, qcg->mask);
 		return;
