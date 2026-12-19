@@ -213,10 +213,10 @@ static inline bool isolation_suitable(struct compact_control *cc,
 
 static void reset_cached_positions(struct zone *zone)
 {
-	zone->compact_cached_migrate_pfn[0] = zone->zone_start_pfn;
-	zone->compact_cached_migrate_pfn[1] = zone->zone_start_pfn;
-	zone->compact_cached_free_pfn =
-				pageblock_start_pfn(zone_end_pfn(zone) - 1);
+	data_race(zone->compact_cached_migrate_pfn[0] = zone->zone_start_pfn);
+	data_race(zone->compact_cached_migrate_pfn[1] = zone->zone_start_pfn);
+	data_race(zone->compact_cached_free_pfn =
+				pageblock_start_pfn(zone_end_pfn(zone) - 1));
 }
 
 /*
@@ -344,8 +344,8 @@ static void __reset_isolation_suitable(struct zone *zone)
 			source_set = true;
 			reset_migrate = migrate_pfn;
 			zone->compact_init_migrate_pfn = reset_migrate;
-			zone->compact_cached_migrate_pfn[0] = reset_migrate;
-			zone->compact_cached_migrate_pfn[1] = reset_migrate;
+			data_race(zone->compact_cached_migrate_pfn[0] = reset_migrate);
+			data_race(zone->compact_cached_migrate_pfn[1] = reset_migrate);
 		}
 
 		/* Update the free PFN */
@@ -354,15 +354,15 @@ static void __reset_isolation_suitable(struct zone *zone)
 			free_set = true;
 			reset_free = free_pfn;
 			zone->compact_init_free_pfn = reset_free;
-			zone->compact_cached_free_pfn = reset_free;
+			data_race(zone->compact_cached_free_pfn = reset_free);
 		}
 	}
 
 	/* Leave no distance if no suitable block was reset */
 	if (reset_migrate >= reset_free) {
-		zone->compact_cached_migrate_pfn[0] = migrate_pfn;
-		zone->compact_cached_migrate_pfn[1] = migrate_pfn;
-		zone->compact_cached_free_pfn = free_pfn;
+		data_race(zone->compact_cached_migrate_pfn[0] = migrate_pfn);
+		data_race(zone->compact_cached_migrate_pfn[1] = migrate_pfn);
+		data_race(zone->compact_cached_free_pfn = free_pfn);
 	}
 }
 
@@ -414,11 +414,11 @@ static void update_cached_migrate(struct compact_control *cc, unsigned long pfn)
 	if (cc->no_set_skip_hint)
 		return;
 
-	if (pfn > zone->compact_cached_migrate_pfn[0])
-		zone->compact_cached_migrate_pfn[0] = pfn;
+	if (pfn > data_race(zone->compact_cached_migrate_pfn[0]))
+		data_race(zone->compact_cached_migrate_pfn[0] = pfn);
 	if (cc->mode != MIGRATE_ASYNC &&
-	    pfn > zone->compact_cached_migrate_pfn[1])
-		zone->compact_cached_migrate_pfn[1] = pfn;
+	    pfn > data_race(zone->compact_cached_migrate_pfn[1]))
+		data_race(zone->compact_cached_migrate_pfn[1] = pfn);
 }
 
 /*
@@ -439,8 +439,8 @@ static void update_pageblock_skip(struct compact_control *cc,
 	set_pageblock_skip(page);
 
 	/* Update where async and sync compaction should restart */
-	if (pfn < zone->compact_cached_free_pfn)
-		zone->compact_cached_free_pfn = pfn;
+	if (pfn < data_race(zone->compact_cached_free_pfn))
+		data_race(zone->compact_cached_free_pfn = pfn);
 }
 #else
 static inline bool isolation_suitable(struct compact_control *cc,
@@ -1404,9 +1404,9 @@ fast_isolate_freepages(struct compact_control *cc)
 		}
 	}
 
-	if (highest && highest >= cc->zone->compact_cached_free_pfn) {
+	if (highest && highest >= data_race(cc->zone->compact_cached_free_pfn)) {
 		highest -= pageblock_nr_pages;
-		cc->zone->compact_cached_free_pfn = highest;
+		data_race(cc->zone->compact_cached_free_pfn = highest);
 	}
 
 	cc->total_free_scanned += nr_scanned;
@@ -2109,16 +2109,16 @@ compact_zone(struct compact_control *cc, struct capture_control *capc)
 		cc->migrate_pfn = start_pfn;
 		cc->free_pfn = pageblock_start_pfn(end_pfn - 1);
 	} else {
-		cc->migrate_pfn = cc->zone->compact_cached_migrate_pfn[sync];
-		cc->free_pfn = cc->zone->compact_cached_free_pfn;
+		cc->migrate_pfn = data_race(cc->zone->compact_cached_migrate_pfn[sync]);
+		cc->free_pfn = data_race(cc->zone->compact_cached_free_pfn);
 		if (cc->free_pfn < start_pfn || cc->free_pfn >= end_pfn) {
 			cc->free_pfn = pageblock_start_pfn(end_pfn - 1);
-			cc->zone->compact_cached_free_pfn = cc->free_pfn;
+			data_race(cc->zone->compact_cached_free_pfn = cc->free_pfn);
 		}
 		if (cc->migrate_pfn < start_pfn || cc->migrate_pfn >= end_pfn) {
 			cc->migrate_pfn = start_pfn;
-			cc->zone->compact_cached_migrate_pfn[0] = cc->migrate_pfn;
-			cc->zone->compact_cached_migrate_pfn[1] = cc->migrate_pfn;
+			data_race(cc->zone->compact_cached_migrate_pfn[0] = cc->migrate_pfn);
+			data_race(cc->zone->compact_cached_migrate_pfn[1] = cc->migrate_pfn);
 		}
 
 		if (cc->migrate_pfn <= cc->zone->compact_init_migrate_pfn)
@@ -2136,7 +2136,8 @@ compact_zone(struct compact_control *cc, struct capture_control *capc)
 	 * cached PFNs in sync to avoid revisiting the same blocks.
 	 */
 	update_cached = !sync &&
-		cc->zone->compact_cached_migrate_pfn[0] == cc->zone->compact_cached_migrate_pfn[1];
+		data_race(cc->zone->compact_cached_migrate_pfn[0]) ==
+		data_race(cc->zone->compact_cached_migrate_pfn[1]);
 
 	trace_mm_compaction_begin(start_pfn, cc->migrate_pfn,
 				cc->free_pfn, end_pfn, sync);
@@ -2170,8 +2171,8 @@ compact_zone(struct compact_control *cc, struct capture_control *capc)
 			goto out;
 		case ISOLATE_NONE:
 			if (update_cached) {
-				cc->zone->compact_cached_migrate_pfn[1] =
-					cc->zone->compact_cached_migrate_pfn[0];
+				data_race(cc->zone->compact_cached_migrate_pfn[1] =
+					cc->zone->compact_cached_migrate_pfn[0]);
 			}
 
 			/*
@@ -2264,8 +2265,8 @@ out:
 		 * Only go back, not forward. The cached pfn might have been
 		 * already reset to zone end in compact_finished()
 		 */
-		if (free_pfn > cc->zone->compact_cached_free_pfn)
-			cc->zone->compact_cached_free_pfn = free_pfn;
+		if (free_pfn > data_race(cc->zone->compact_cached_free_pfn))
+			data_race(cc->zone->compact_cached_free_pfn = free_pfn);
 	}
 
 	count_compact_events(COMPACTMIGRATE_SCANNED, cc->total_migrate_scanned);
