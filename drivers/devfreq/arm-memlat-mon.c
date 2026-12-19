@@ -308,7 +308,7 @@ static int init_common_evs(struct memlat_cpu_grp *cpu_grp,
 	for_each_cpu(cpu, &cpu_grp->cpus) {
 		struct event_data *common_evs = to_common_evs(cpu_grp, cpu);
 
-		if (per_cpu(cpu_is_hp, cpu))
+		if (READ_ONCE(per_cpu(cpu_is_hp, cpu)))
 			continue;
 		for (i = 0; i < NUM_COMMON_EVS; i++) {
 			ret = set_event(&common_evs[i], cpu,
@@ -354,7 +354,7 @@ static bool memlat_grp_quiet(struct memlat_cpu_grp *cpu_grp)
 	unsigned int cpu, this_cpu = get_cpu();
 
 	for_each_cpu(cpu, &cpu_grp->cpus) {
-		if (per_cpu(cpu_is_hp, cpu))
+		if (READ_ONCE(per_cpu(cpu_is_hp, cpu)))
 			continue;
 
 		if (cpu == this_cpu) {
@@ -697,7 +697,7 @@ static int start_hwmon(struct memlat_hwmon *hw)
 		for_each_cpu(cpu, &mon->cpus) {
 			unsigned int idx = cpu - cpumask_first(&mon->cpus);
 
-			if (per_cpu(cpu_is_hp, cpu))
+			if (READ_ONCE(per_cpu(cpu_is_hp, cpu)))
 				continue;
 			ret = set_event(&mon->miss_ev[idx], cpu,
 					mon->miss_ev_id, attr);
