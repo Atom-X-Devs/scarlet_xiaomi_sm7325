@@ -95,7 +95,7 @@ static void binder_insert_free_buffer(struct binder_alloc *alloc,
 	size_t buffer_size;
 	size_t new_buffer_size;
 
-	BUG_ON(!new_buffer->free);
+	BUG_ON(!data_race(new_buffer->free));
 
 	new_buffer_size = binder_alloc_buffer_size(alloc, new_buffer);
 
@@ -106,7 +106,7 @@ static void binder_insert_free_buffer(struct binder_alloc *alloc,
 	while (*p) {
 		parent = *p;
 		buffer = rb_entry(parent, struct binder_buffer, rb_node);
-		BUG_ON(!buffer->free);
+		BUG_ON(!data_race(buffer->free));
 
 		buffer_size = binder_alloc_buffer_size(alloc, buffer);
 
@@ -126,12 +126,12 @@ static void binder_insert_allocated_buffer_locked(
 	struct rb_node *parent = NULL;
 	struct binder_buffer *buffer;
 
-	BUG_ON(new_buffer->free);
+	BUG_ON(data_race(new_buffer->free));
 
 	while (*p) {
 		parent = *p;
 		buffer = rb_entry(parent, struct binder_buffer, rb_node);
-		BUG_ON(buffer->free);
+		BUG_ON(data_race(buffer->free));
 
 		if (new_buffer->user_data < buffer->user_data)
 			p = &parent->rb_left;
@@ -153,7 +153,7 @@ static struct binder_buffer *binder_alloc_prepare_to_free_locked(
 
 	while (n) {
 		buffer = rb_entry(n, struct binder_buffer, rb_node);
-		BUG_ON(buffer->free);
+		BUG_ON(data_race(buffer->free));
 
 		if (user_ptr < buffer->user_data) {
 			n = n->rb_left;
@@ -165,7 +165,7 @@ static struct binder_buffer *binder_alloc_prepare_to_free_locked(
 			 * free the buffer when in use by kernel or
 			 * after it's already been freed.
 			 */
-			if (!buffer->allow_user_free)
+			if (!data_race(buffer->allow_user_free))
 				return ERR_PTR(-EPERM);
 			buffer->allow_user_free = 0;
 			return buffer;
@@ -485,7 +485,7 @@ static bool debug_low_async_space_locked(struct binder_alloc *alloc)
 		buffer = rb_entry(n, struct binder_buffer, rb_node);
 		if (buffer->pid != pid)
 			continue;
-		if (!buffer->async_transaction)
+		if (!data_race(buffer->async_transaction))
 			continue;
 		total_alloc_size += binder_alloc_buffer_size(alloc, buffer);
 		num_buffers++;
@@ -532,7 +532,7 @@ static struct binder_buffer *binder_alloc_new_buf_locked(
 
 	while (n) {
 		buffer = rb_entry(n, struct binder_buffer, rb_node);
-		BUG_ON(!buffer->free);
+		BUG_ON(!data_race(buffer->free));
 		buffer_size = binder_alloc_buffer_size(alloc, buffer);
 
 		if (size < buffer_size) {
@@ -716,7 +716,7 @@ static void binder_delete_free_buffer(struct binder_alloc *alloc,
 
 	BUG_ON(alloc->buffers.next == &buffer->entry);
 	prev = binder_buffer_prev(buffer);
-	BUG_ON(!prev->free);
+	BUG_ON(!data_race(prev->free));
 	if (prev_buffer_end_page(prev) == buffer_start_page(buffer))
 		goto skip_freelist;
 
@@ -748,13 +748,13 @@ static void binder_free_buf_locked(struct binder_alloc *alloc,
 		     "%d: binder_free_buf %p size %zd buffer_size %zd\n",
 		      alloc->pid, buffer, size, buffer_size);
 
-	BUG_ON(buffer->free);
+	BUG_ON(data_race(buffer->free));
 	BUG_ON(size > buffer_size);
 	BUG_ON(buffer->transaction != NULL);
 	BUG_ON(buffer->user_data < alloc->vm_start);
 	BUG_ON(buffer->user_data > alloc->vm_start + alloc->buffer_size);
 
-	if (buffer->async_transaction) {
+	if (data_race(buffer->async_transaction)) {
 		alloc->free_async_space += buffer_size;
 		binder_alloc_debug(BINDER_DEBUG_BUFFER_ALLOC_ASYNC,
 			     "%d: binder_free_buf size %zd async free %zd\n",
@@ -769,7 +769,7 @@ static void binder_free_buf_locked(struct binder_alloc *alloc,
 	if (!list_is_last(&buffer->entry, &alloc->buffers)) {
 		struct binder_buffer *next = binder_buffer_next(buffer);
 
-		if (next->free) {
+		if (data_race(next->free)) {
 			rb_erase(&next->rb_node, &alloc->free_buffers);
 			binder_delete_free_buffer(alloc, next);
 		}
@@ -777,7 +777,7 @@ static void binder_free_buf_locked(struct binder_alloc *alloc,
 	if (alloc->buffers.next != &buffer->entry) {
 		struct binder_buffer *prev = binder_buffer_prev(buffer);
 
-		if (prev->free) {
+		if (data_race(prev->free)) {
 			binder_delete_free_buffer(alloc, buffer);
 			rb_erase(&prev->rb_node, &alloc->free_buffers);
 			buffer = prev;
@@ -866,7 +866,7 @@ void binder_alloc_free_buf(struct binder_alloc *alloc,
 	 * is used frequently for large buffers. The mutex is not
 	 * needed for correctness here.
 	 */
-	if (buffer->clear_on_free) {
+	if (data_race(buffer->clear_on_free)) {
 		binder_alloc_clear_buf(alloc, buffer);
 		buffer->clear_on_free = false;
 	}
@@ -981,7 +981,7 @@ void binder_alloc_deferred_release(struct binder_alloc *alloc)
 		/* Transaction should already have been freed */
 		BUG_ON(buffer->transaction);
 
-		if (buffer->clear_on_free) {
+		if (data_race(buffer->clear_on_free)) {
 			spin_unlock(&alloc->lock);
 			binder_alloc_clear_buf(alloc, buffer);
 			spin_lock(&alloc->lock);
@@ -994,7 +994,7 @@ void binder_alloc_deferred_release(struct binder_alloc *alloc)
 	while (!list_empty(&alloc->buffers)) {
 		buffer = list_first_entry(&alloc->buffers,
 					  struct binder_buffer, entry);
-		WARN_ON(!buffer->free);
+		WARN_ON(!data_race(buffer->free));
 
 		list_del(&buffer->entry);
 		WARN_ON_ONCE(!list_empty(&alloc->buffers));
@@ -1316,8 +1316,8 @@ static inline bool check_buffer(struct binder_alloc *alloc,
 	return buffer_size >= bytes &&
 		offset <= buffer_size - bytes &&
 		IS_ALIGNED(offset, sizeof(u32)) &&
-		!buffer->free &&
-		(!buffer->allow_user_free || !buffer->transaction);
+		!data_race(buffer->free) &&
+		(!data_race(buffer->allow_user_free) || !buffer->transaction);
 }
 
 /**
