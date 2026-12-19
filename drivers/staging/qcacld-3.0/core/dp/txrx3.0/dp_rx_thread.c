@@ -187,11 +187,11 @@ QDF_STATUS dp_check_and_update_pending(struct dp_rx_tm_handle_cmn
 	for (i = 0; i < rx_tm_hdl->num_dp_rx_threads; i++) {
 		if (likely(rx_tm_hdl->rx_thread[i])) {
 			nbuf_queued_total +=
-			    rx_tm_hdl->rx_thread[i]->stats.nbuf_queued_total;
+			    data_race(rx_tm_hdl->rx_thread[i]->stats.nbuf_queued_total);
 			nbuf_dequeued_total +=
-			    rx_tm_hdl->rx_thread[i]->stats.nbuf_dequeued;
+			    data_race(rx_tm_hdl->rx_thread[i]->stats.nbuf_dequeued);
 			rx_flushed_total +=
-			    rx_tm_hdl->rx_thread[i]->stats.rx_flushed;
+			    data_race(rx_tm_hdl->rx_thread[i]->stats.rx_flushed);
 		}
 	}
 
@@ -317,8 +317,8 @@ enq_done:
 
 	dp_check_and_update_pending(tm_handle_cmn);
 
-	if (temp_qlen > rx_thread->stats.nbufq_max_len)
-		rx_thread->stats.nbufq_max_len = temp_qlen;
+	if (temp_qlen > data_race(rx_thread->stats.nbufq_max_len))
+		data_race(rx_thread->stats.nbufq_max_len = temp_qlen);
 
 	dp_debug("enqueue packet thread %pK wait queue %pK qlen %u",
 		 rx_thread, wait_q_ptr,
