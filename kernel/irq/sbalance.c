@@ -28,6 +28,7 @@
 #define pr_fmt(fmt) "sbalance: " fmt
 
 #include <linux/freezer.h>
+#include <linux/compiler.h>
 #include <linux/irq.h>
 #include <linux/list_sort.h>
 #include <linux/math64.h>
@@ -262,7 +263,7 @@ static void balance_irqs(void)
 
 		/* Get the number of new interrupts on this CPU */
 		bd = per_cpu_ptr(&balance_data, cpu);
-		bd->intrs = kstat_cpu_irqs_sum(cpu) - bd->old_total;
+		bd->intrs = data_race(kstat_cpu_irqs_sum(cpu)) - bd->old_total;
 		bd->old_total += bd->intrs;
 	}
 
