@@ -466,7 +466,7 @@ static uint64_t find_deviation(int *interval, uint32_t ref_stddev,
 	do {
 		max = avg = divisor = stddev = 0;
 		for (i = 0; i < MAXSAMPLES; i++) {
-			int64_t value = interval[i];
+			int64_t value = data_race(interval[i]);
 
 			if (value <= thresh) {
 				avg += value;
@@ -478,7 +478,7 @@ static uint64_t find_deviation(int *interval, uint32_t ref_stddev,
 		do_div(avg, divisor);
 
 		for (i = 0; i < MAXSAMPLES; i++) {
-			int64_t value = interval[i];
+			int64_t value = data_race(interval[i]);
 
 			if (value <= thresh) {
 				int64_t diff = value - avg;
@@ -1391,9 +1391,9 @@ void update_ipi_history(int cpu)
 	struct ipi_history *history = &per_cpu(cpu_ipi_history, cpu);
 	ktime_t now = ktime_get();
 
-	history->interval[history->current_ptr] =
+	data_race(history->interval[history->current_ptr] =
 			ktime_to_us(ktime_sub(now,
-			history->cpu_idle_resched_ts));
+			history->cpu_idle_resched_ts)));
 	(history->current_ptr)++;
 	if (history->current_ptr >= MAXSAMPLES)
 		history->current_ptr = 0;
