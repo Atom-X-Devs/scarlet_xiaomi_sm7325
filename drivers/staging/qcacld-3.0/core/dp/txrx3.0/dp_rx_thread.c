@@ -275,6 +275,7 @@ static QDF_STATUS dp_rx_tm_thread_enqueue(struct dp_rx_thread *rx_thread,
 	head_ptr = nbuf_list;
 
 	/* Ensure head doesn't have an ext list */
+	qdf_nbuf_queue_head_lock(&rx_thread->nbuf_queue);
 	while (qdf_unlikely(head_ptr && qdf_nbuf_get_ext_list(head_ptr))) {
 		QDF_NBUF_CB_RX_NUM_ELEMENTS_IN_LIST(head_ptr) = 1;
 		num_elements_in_nbuf--;
@@ -282,13 +283,14 @@ static QDF_STATUS dp_rx_tm_thread_enqueue(struct dp_rx_thread *rx_thread,
 		qdf_nbuf_set_next(head_ptr, NULL);
 		/* count aggregated RX frame into enqueued stats */
 		nbuf_queued += qdf_nbuf_get_gso_segs(head_ptr);
-		qdf_nbuf_queue_head_enqueue_tail(&rx_thread->nbuf_queue,
-						 head_ptr);
+		__skb_queue_tail(&rx_thread->nbuf_queue, head_ptr);
 		head_ptr = next_ptr_list;
 	}
 
-	if (!head_ptr)
+	if (!head_ptr) {
+		qdf_nbuf_queue_head_unlock(&rx_thread->nbuf_queue);
 		goto enq_done;
+	}
 
 	QDF_NBUF_CB_RX_NUM_ELEMENTS_IN_LIST(head_ptr) = num_elements_in_nbuf;
 
@@ -303,7 +305,8 @@ static QDF_STATUS dp_rx_tm_thread_enqueue(struct dp_rx_thread *rx_thread,
 	}
 	qdf_nbuf_set_next(head_ptr, NULL);
 
-	qdf_nbuf_queue_head_enqueue_tail(&rx_thread->nbuf_queue, head_ptr);
+	__skb_queue_tail(&rx_thread->nbuf_queue, head_ptr);
+	qdf_nbuf_queue_head_unlock(&rx_thread->nbuf_queue);
 
 enq_done:
 	temp_qlen = qdf_nbuf_queue_head_qlen(&rx_thread->nbuf_queue);
@@ -383,7 +386,9 @@ static qdf_nbuf_t dp_rx_tm_thread_dequeue(struct dp_rx_thread *rx_thread)
 {
 	qdf_nbuf_t head;
 
-	head = qdf_nbuf_queue_head_dequeue(&rx_thread->nbuf_queue);
+	qdf_nbuf_queue_head_lock(&rx_thread->nbuf_queue);
+	head = __skb_dequeue(&rx_thread->nbuf_queue);
+	qdf_nbuf_queue_head_unlock(&rx_thread->nbuf_queue);
 	dp_rx_thread_adjust_nbuf_list(head);
 
 	dp_debug("Dequeued %pK nbuf_list", head);
