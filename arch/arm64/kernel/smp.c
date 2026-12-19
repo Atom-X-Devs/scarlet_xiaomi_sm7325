@@ -971,7 +971,7 @@ static void smp_cross_call(const struct cpumask *target, unsigned int ipinr)
 	unsigned int cpu;
 
 	for_each_cpu(cpu, target)
-		per_cpu(pending_ipi, cpu) = true;
+		WRITE_ONCE(per_cpu(pending_ipi, cpu), true);
 #endif /* CONFIG_QGKI_LPM_IPI_CHECK */
 
 	trace_ipi_raise(target, ipi_types[ipinr]);
