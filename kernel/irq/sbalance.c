@@ -258,7 +258,7 @@ static void balance_irqs(void)
 		 * counts rather than time spent in interrupts. That way, time
 		 * spent processing each interrupt is considered when balancing.
 		 */
-		per_cpu(cpu_cap, cpu) = cpu_rq(cpu)->cpu_capacity;
+		per_cpu(cpu_cap, cpu) = READ_ONCE(cpu_rq(cpu)->cpu_capacity);
 
 		/* Get the number of new interrupts on this CPU */
 		bd = per_cpu_ptr(&balance_data, cpu);
