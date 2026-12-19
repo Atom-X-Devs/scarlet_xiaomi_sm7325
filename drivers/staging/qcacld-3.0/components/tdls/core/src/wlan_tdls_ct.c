@@ -262,7 +262,8 @@ void tdls_update_rx_pkt_cnt(struct wlan_objmgr_vdev *vdev,
 	for (mac_cnt = 0; mac_cnt < valid_mac_entries; mac_cnt++) {
 		if (qdf_mem_cmp(mac_table[mac_cnt].mac_address.bytes,
 		    mac_addr, QDF_MAC_ADDR_SIZE) == 0) {
-			mac_table[mac_cnt].rx_packet_cnt++;
+			__atomic_fetch_add(&mac_table[mac_cnt].rx_packet_cnt, 1,
+						     __ATOMIC_RELAXED);
 			return;
 		}
 	}
