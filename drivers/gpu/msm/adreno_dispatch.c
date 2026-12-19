@@ -940,7 +940,7 @@ static void _dispatcher_update_timers(struct adreno_device *adreno_dev)
 	/* Check to see if we need to update the command timer */
 	if (adreno_in_preempt_state(adreno_dev, ADRENO_PREEMPT_NONE)) {
 		struct adreno_dispatcher_drawqueue *drawqueue =
-			DRAWQUEUE(adreno_dev->cur_rb);
+			DRAWQUEUE(READ_ONCE(adreno_dev->cur_rb));
 
 		if (!adreno_drawqueue_is_empty(drawqueue))
 			mod_timer(&dispatcher->timer, drawqueue->expires);
