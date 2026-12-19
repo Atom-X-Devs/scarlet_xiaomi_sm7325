@@ -1393,7 +1393,7 @@ void dwc3_debugfs_init(struct dwc3 *dwc)
 	debugfs_create_file("enable_l1_suspend", 0644, root, dwc,
 			    &dwc3_l1_enable_ops);
 
-	if (IS_ENABLED(CONFIG_USB_DWC3_DUAL_ROLE)) {
+	if (IS_ENABLED(CONFIG_USB_DWC3_DUAL_ROLE))
 		debugfs_create_file("mode", 0644, root, dwc,
 				    &dwc3_mode_fops);
 
