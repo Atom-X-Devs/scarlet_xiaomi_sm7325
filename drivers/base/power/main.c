@@ -715,7 +715,7 @@ Out:
 
 static bool is_async(struct device *dev)
 {
-	return dev->power.async_suspend && pm_async_enabled
+	return data_race(dev->power.async_suspend) && pm_async_enabled
 		&& !pm_trace_is_enabled();
 }
 
@@ -968,7 +968,7 @@ static int device_resume(struct device *dev, pm_message_t state, bool async)
 	if (!dev->power.is_suspended)
 		goto Complete;
 
-	dev->power.is_suspended = false;
+	data_race(dev->power.is_suspended = false);
 
 	if (dev->power.direct_complete) {
 		/* Match the pm_runtime_disable() in __device_suspend(). */
