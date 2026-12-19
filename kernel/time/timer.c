@@ -976,7 +976,7 @@ __mod_timer(struct timer_list *timer, unsigned long expires, unsigned int option
 		 * larger granularity than you would get from adding a new
 		 * timer with this expiry.
 		 */
-		long diff = timer->expires - expires;
+		long diff = READ_ONCE(timer->expires) - expires;
 
 		if (!diff)
 			return 1;
@@ -1008,9 +1008,9 @@ __mod_timer(struct timer_list *timer, unsigned long expires, unsigned int option
 		 */
 		if (idx == timer_get_idx(timer)) {
 			if (!(options & MOD_TIMER_REDUCE))
-				timer->expires = expires;
+				WRITE_ONCE(timer->expires, expires);
 			else if (time_after(timer->expires, expires))
-				timer->expires = expires;
+				WRITE_ONCE(timer->expires, expires);
 			ret = 1;
 			goto out_unlock;
 		}
@@ -1048,7 +1048,7 @@ __mod_timer(struct timer_list *timer, unsigned long expires, unsigned int option
 
 	debug_timer_activate(timer);
 
-	timer->expires = expires;
+	WRITE_ONCE(timer->expires, expires);
 	/*
 	 * If 'idx' was calculated above and the base time did not advance
 	 * between calculating 'idx' and possibly switching the base, only
