@@ -2301,7 +2301,7 @@ static bool inactive_list_is_low(struct lruvec *lruvec, bool file,
 	 * rid of the stale workingset quickly.
 	 */
 	refaults = lruvec_page_state_local(lruvec, WORKINGSET_ACTIVATE);
-	if (file && lruvec->refaults != refaults) {
+	if (file && READ_ONCE(lruvec->refaults) != refaults) {
 		inactive_ratio = 0;
 	} else {
 		gb = (inactive + active) >> (30 - PAGE_SHIFT);
@@ -3132,7 +3132,7 @@ static void snapshot_refaults(struct mem_cgroup *root_memcg, pg_data_t *pgdat)
 
 		lruvec = mem_cgroup_lruvec(pgdat, memcg);
 		refaults = lruvec_page_state_local(lruvec, WORKINGSET_ACTIVATE);
-		lruvec->refaults = refaults;
+		WRITE_ONCE(lruvec->refaults, refaults);
 	} while ((memcg = mem_cgroup_iter(root_memcg, memcg, NULL)));
 }
 
