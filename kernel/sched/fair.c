@@ -9449,46 +9449,59 @@ static unsigned long scale_rt_capacity(struct sched_domain *sd, int cpu)
 	return scale_irq_capacity(free, irq, max);
 }
 
+/*
+ * Capacity-invariant fit thresholds.
+ *
+ * PELT is capacity invariant: a task that is always running saturates any
+ * CPU after the same wall-clock time, T_full. A misfit task is only noticed
+ * at a tick, so it must be flagged one tick before that. The util it has at
+ * that point on a capacity-1024 CPU, scaled by the CPU's capacity, is the
+ * threshold. Running approximate_runtime() on the CPU's own capacity instead
+ * measures the ramp at full speed, which is much shorter than what the task
+ * sees on a little CPU and gives e.g. 54% of capacity on a 305-capacity CPU.
+ *
+ * The ramp only depends on constants, so compute it once. accumulate_sum()
+ * ramps differently without EAS, so until EAS is enabled keep the stock ~20%
+ * margin rather than caching a value for the wrong ramp model.
+ */
+static unsigned long fits_ramp_util(void)
+{
+	static unsigned long ramp_util __read_mostly;
+	unsigned long util = READ_ONCE(ramp_util);
+	u64 full_us;
+
+	if (!sched_energy_enabled())
+		return SCHED_CAPACITY_SCALE * 4 / 5;
+
+	if (likely(util))
+		return util;
+
+	full_us = approximate_runtime(SCHED_CAPACITY_SCALE) * 1024ULL;
+	lsub_positive(&full_us, TICK_USEC);
+	util = max(1UL, approximate_util_avg(0, full_us));
+	WRITE_ONCE(ramp_util, util);
+
+	return util;
+}
+
+static void update_fits_capacity_thresholds(struct rq *rq, unsigned long capacity)
+{
+	rq->fits_capacity_threshold = max(1UL,
+			mult_frac(capacity, fits_ramp_util(), SCHED_CAPACITY_SCALE));
+}
+
 static void update_cpu_capacity(struct sched_domain *sd, int cpu)
 {
 	unsigned long capacity = scale_rt_capacity(sd, cpu);
 	struct sched_group *sdg = sd->groups;
 	struct rq *rq = cpu_rq(cpu);
-	u64 limit;
 
 	if (!capacity)
 		capacity = 1;
 
 	rq->cpu_capacity = capacity;
 
-	/*
-	 * Calculate the util at which the task must be considered a misfit.
-	 *
-	 * We must ensure that a task experiences the same ramp-up time to
-	 * reach max performance point of the system regardless of the CPU it
-	 * is running on (due to invariance, time will stretch and task will
-	 * take longer to achieve the same util value compared to a task
-	 * running on a big CPU) and a delay in misfit migration which depends
-	 * on TICK doesn't end up hurting it as it can happen after we would
-	 * have crossed this threshold.
-	 *
-	 * To ensure that invariance is taken into account, we don't scale time
-	 * and use it as-is, approximate_util_avg() will then let us know the
-	 * our threshold.
-	 *
-	 * Multiply approximate runtime of dynamic capacity by 1024 (the PELT
-	 * period constant) rather than USEC_PER_MSEC (1000) for accurate
-	 * period-to-microsecond conversion. Each iteration of approximate_runtime()
-	 * advances by delta = 1024 PELT units ~ 1024 us.
-	 *
-	 * On very slow or heavily throttled CPUs, the ramp-up time can be shorter
-	 * than one tick interval, which would cause limit to wrap to a huge u64
-	 * value and make fits_capacity_threshold incorrectly equal to
-	 * SCHED_CAPACITY_SCALE. So, add a safe subtraction.
-	 */
-	limit = approximate_runtime(capacity) * 1024ULL;
-	lsub_positive(&limit, TICK_USEC);	/* sd->balance_interval is more accurate */
-	rq->fits_capacity_threshold = approximate_util_avg(0, limit);
+	update_fits_capacity_thresholds(rq, capacity);
 
 	sdg->sgc->capacity = capacity;
 	sdg->sgc->min_capacity = capacity;
