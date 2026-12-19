@@ -190,7 +190,8 @@ static struct nat_entry *__init_nat_entry(struct f2fs_nm_info *nm_i,
 	spin_unlock(&nm_i->nat_list_lock);
 
 	nm_i->nat_cnt[TOTAL_NAT]++;
-	nm_i->nat_cnt[RECLAIMABLE_NAT]++;
+	WRITE_ONCE(nm_i->nat_cnt[RECLAIMABLE_NAT],
+		   nm_i->nat_cnt[RECLAIMABLE_NAT] + 1);
 	return ne;
 }
 
@@ -289,7 +290,8 @@ static void __clear_nat_cache_dirty(struct f2fs_nm_info *nm_i,
 	set_nat_flag(ne, IS_DIRTY, false);
 	set->entry_cnt--;
 	nm_i->nat_cnt[DIRTY_NAT]--;
-	nm_i->nat_cnt[RECLAIMABLE_NAT]++;
+	WRITE_ONCE(nm_i->nat_cnt[RECLAIMABLE_NAT],
+		   nm_i->nat_cnt[RECLAIMABLE_NAT] + 1);
 }
 
 static unsigned int __gang_lookup_nat_set(struct f2fs_nm_info *nm_i,
