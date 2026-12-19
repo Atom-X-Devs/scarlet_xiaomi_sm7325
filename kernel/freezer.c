@@ -66,10 +66,10 @@ bool __refrigerator(bool check_kthr_stop)
 		set_current_state(TASK_UNINTERRUPTIBLE);
 
 		spin_lock_irq(&freezer_lock);
-		current->flags |= PF_FROZEN;
+		data_race(current->flags |= PF_FROZEN);
 		if (!freezing(current) ||
 		    (check_kthr_stop && kthread_should_stop()))
-			current->flags &= ~PF_FROZEN;
+			data_race(current->flags &= ~PF_FROZEN);
 		spin_unlock_irq(&freezer_lock);
 
 		if (!(current->flags & PF_FROZEN))
