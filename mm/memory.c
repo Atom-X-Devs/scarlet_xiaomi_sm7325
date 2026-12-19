@@ -4287,7 +4287,7 @@ static vm_fault_t handle_pte_fault(struct vm_fault *vmf)
 		 * So now it's safe to run pte_offset_map().
 		 */
 		vmf->pte = pte_offset_map(vmf->pmd, vmf->address);
-		vmf->orig_pte = *vmf->pte;
+		vmf->orig_pte = READ_ONCE(*vmf->pte);
 
 		/*
 		 * some architectures can have larger ptes than wordsize,
