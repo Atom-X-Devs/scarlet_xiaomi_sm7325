@@ -306,13 +306,14 @@ static QDF_STATUS dp_rx_tm_thread_enqueue(struct dp_rx_thread *rx_thread,
 	qdf_nbuf_set_next(head_ptr, NULL);
 
 	__skb_queue_tail(&rx_thread->nbuf_queue, head_ptr);
+
+	rx_thread->stats.nbuf_queued[reo_ring_num] += nbuf_queued;
+	rx_thread->stats.nbuf_queued_total += nbuf_queued;
+
 	qdf_nbuf_queue_head_unlock(&rx_thread->nbuf_queue);
 
 enq_done:
 	temp_qlen = qdf_nbuf_queue_head_qlen(&rx_thread->nbuf_queue);
-
-	rx_thread->stats.nbuf_queued[reo_ring_num] += nbuf_queued;
-	rx_thread->stats.nbuf_queued_total += nbuf_queued;
 
 	dp_check_and_update_pending(tm_handle_cmn);
 
@@ -431,7 +432,10 @@ static int dp_rx_thread_process_nbufq(struct dp_rx_thread *rx_thread)
 			QDF_NBUF_CB_RX_NUM_ELEMENTS_IN_LIST(nbuf_list);
 		/* count aggregated RX frame into stats */
 		num_list_elements += qdf_nbuf_get_gso_segs(nbuf_list);
+
+		qdf_nbuf_queue_head_lock(&rx_thread->nbuf_queue);
 		rx_thread->stats.nbuf_dequeued += num_list_elements;
+		qdf_nbuf_queue_head_unlock(&rx_thread->nbuf_queue);
 
 		vdev_id = QDF_NBUF_CB_RX_VDEV_ID(nbuf_list);
 		cdp_get_os_rx_handles_from_vdev(soc, vdev_id, &stack_fn,
@@ -440,12 +444,16 @@ static int dp_rx_thread_process_nbufq(struct dp_rx_thread *rx_thread)
 			 rx_thread, nbuf_list);
 		if (!stack_fn || !osif_vdev ||
 		    QDF_STATUS_SUCCESS != stack_fn(osif_vdev, nbuf_list)) {
+			qdf_nbuf_queue_head_lock(&rx_thread->nbuf_queue);
 			rx_thread->stats.dropped_invalid_os_rx_handles +=
 							num_list_elements;
+			qdf_nbuf_queue_head_unlock(&rx_thread->nbuf_queue);
 			qdf_nbuf_list_free(nbuf_list);
 		} else {
+			qdf_nbuf_queue_head_lock(&rx_thread->nbuf_queue);
 			rx_thread->stats.nbuf_sent_to_stack +=
 							num_list_elements;
+			qdf_nbuf_queue_head_unlock(&rx_thread->nbuf_queue);
 		}
 		nbuf_list = dp_rx_tm_thread_dequeue(rx_thread);
 	}
@@ -472,7 +480,9 @@ static void dp_rx_thread_gro_flush(struct dp_rx_thread *rx_thread,
 	dp_rx_napi_gro_flush(&rx_thread->napi, gro_flush_code);
 	local_bh_enable();
 
+	qdf_nbuf_queue_head_lock(&rx_thread->nbuf_queue);
 	rx_thread->stats.gro_flushes++;
+	qdf_nbuf_queue_head_unlock(&rx_thread->nbuf_queue);
 }
 
 /**
@@ -518,7 +528,9 @@ static int dp_rx_thread_sub_loop(struct dp_rx_thread *rx_thread, bool *shutdown)
 
 		if (qdf_atomic_test_and_clear_bit(RX_VDEV_DEL_EVENT,
 						  &rx_thread->event_flag)) {
+			qdf_nbuf_queue_head_lock(&rx_thread->nbuf_queue);
 			rx_thread->stats.gro_flushes_by_vdev_del++;
+			qdf_nbuf_queue_head_unlock(&rx_thread->nbuf_queue);
 			qdf_event_set(&rx_thread->vdev_del_event);
 		}
 
