@@ -468,9 +468,9 @@ void a6xx_preemption_callback(struct adreno_device *adreno_dev, int bit)
 	trace_adreno_preempt_done(adreno_dev->cur_rb, adreno_dev->next_rb,
 		status);
 
-	adreno_dev->prev_rb = adreno_dev->cur_rb;
-	adreno_dev->cur_rb = adreno_dev->next_rb;
-	adreno_dev->next_rb = NULL;
+	WRITE_ONCE(adreno_dev->prev_rb, READ_ONCE(adreno_dev->cur_rb));
+	WRITE_ONCE(adreno_dev->cur_rb, READ_ONCE(adreno_dev->next_rb));
+	WRITE_ONCE(adreno_dev->next_rb, NULL);
 
 	/* Update the wptr if it changed while preemption was ongoing */
 	_update_wptr(adreno_dev, true, true);
@@ -573,10 +573,10 @@ unsigned int a6xx_preemption_post_ibsubmit(struct adreno_device *adreno_dev,
 	unsigned int *cmds)
 {
 	unsigned int *cmds_orig = cmds;
-	struct adreno_ringbuffer *rb = adreno_dev->cur_rb;
+	struct adreno_ringbuffer *rb = READ_ONCE(adreno_dev->cur_rb);
 
 	if (rb) {
-		uint64_t dest = PREEMPT_SCRATCH_ADDR(adreno_dev, adreno_dev->cur_rb->id);
+		uint64_t dest = PREEMPT_SCRATCH_ADDR(adreno_dev, rb->id);
 
 		*cmds++ = cp_mem_packet(adreno_dev, CP_MEM_WRITE, 2, 2);
 		cmds += cp_gpuaddr(adreno_dev, cmds, dest);
