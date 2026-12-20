@@ -236,7 +236,7 @@ static void dpm_wait(struct device *dev, bool async)
 	if (!dev)
 		return;
 
-	if (async || (pm_async_enabled && dev->power.async_suspend))
+	if (async || (pm_async_enabled && data_race(dev->power.async_suspend)))
 		wait_for_completion(&dev->power.completion);
 }
 
