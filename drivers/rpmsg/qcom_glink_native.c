@@ -231,6 +231,7 @@ struct glink_channel {
 	struct list_head done_intents;
 
 	struct task_struct *rx_task;
+	struct mutex rx_task_lock;
 	struct list_head rx_queue;
 	wait_queue_head_t rx_wq;
 
@@ -256,6 +257,7 @@ struct glink_channel {
 #define to_glink_channel(_ept) container_of(_ept, struct glink_channel, ept)
 
 static const struct rpmsg_endpoint_ops glink_endpoint_ops;
+static void qcom_glink_destroy_ept(struct rpmsg_endpoint *ept);
 
 #define RPM_CMD_VERSION			0
 #define RPM_CMD_VERSION_ACK		1
@@ -312,6 +314,7 @@ static struct glink_channel *qcom_glink_alloc_channel(struct qcom_glink *glink,
 
 	INIT_LIST_HEAD(&channel->done_intents);
 	kthread_init_work(&channel->intent_work, qcom_glink_rx_done_work);
+	mutex_init(&channel->rx_task_lock);
 
 	INIT_LIST_HEAD(&channel->rx_queue);
 	init_waitqueue_head(&channel->rx_wq);
@@ -1533,6 +1536,41 @@ close_link:
 	return ret;
 }
 
+static int qcom_glink_start_rx_thread(struct glink_channel *channel,
+				      struct device_node *np)
+{
+	int rc;
+
+	mutex_lock(&channel->rx_task_lock);
+	if (!channel->rx_task) {
+		channel->rx_task = kthread_run(qcom_glink_rx_thread, channel,
+					       "glink-%s", channel->name);
+		if (IS_ERR(channel->rx_task)) {
+			CH_ERR(channel, "channel thread failed to run\n");
+			rc = PTR_ERR(channel->rx_task);
+			channel->rx_task = NULL;
+			mutex_unlock(&channel->rx_task_lock);
+			return rc;
+		}
+
+		if (np && of_property_read_bool(np, "qcom,ch-sched-rt"))
+			sched_set_fifo_low(channel->rx_task);
+	}
+	mutex_unlock(&channel->rx_task_lock);
+
+	return 0;
+}
+
+static void qcom_glink_stop_rx_thread(struct glink_channel *channel)
+{
+	mutex_lock(&channel->rx_task_lock);
+	if (channel->rx_task) {
+		kthread_stop(channel->rx_task);
+		channel->rx_task = NULL;
+	}
+	mutex_unlock(&channel->rx_task_lock);
+}
+
 static struct rpmsg_endpoint *qcom_glink_create_ept(struct rpmsg_device *rpdev,
 						    rpmsg_rx_cb_t cb,
 						    void *priv,
@@ -1546,6 +1584,7 @@ static struct rpmsg_endpoint *qcom_glink_create_ept(struct rpmsg_device *rpdev,
 	const char *name = chinfo.name;
 	int cid;
 	int ret;
+	bool created = false;
 	unsigned long flags;
 
 	spin_lock_irqsave(&glink->idr_lock, flags);
@@ -1559,6 +1598,7 @@ static struct rpmsg_endpoint *qcom_glink_create_ept(struct rpmsg_device *rpdev,
 		channel = qcom_glink_create_local(glink, name);
 		if (IS_ERR(channel))
 			return NULL;
+		created = true;
 	} else {
 		ret = qcom_glink_create_remote(glink, channel);
 		if (ret)
@@ -1572,6 +1612,22 @@ static struct rpmsg_endpoint *qcom_glink_create_ept(struct rpmsg_device *rpdev,
 	ept->priv = priv;
 	ept->ops = &glink_endpoint_ops;
 	CH_INFO(channel, "Initialized ept\n");
+
+	if (ept != rpdev->ept) {
+		ret = qcom_glink_start_rx_thread(channel, rpdev->dev.of_node);
+		if (ret) {
+			if (created) {
+				qcom_glink_destroy_ept(ept);
+			} else {
+				spin_lock_irqsave(&channel->recv_lock, flags);
+				channel->ept.cb = NULL;
+				spin_unlock_irqrestore(&channel->recv_lock,
+						       flags);
+			}
+			return NULL;
+		}
+	}
+
 	return ept;
 }
 
@@ -1633,19 +1689,8 @@ static int qcom_glink_announce_create(struct rpmsg_device *rpdev)
 		}
 	}
 
-	channel->rx_task = kthread_run(qcom_glink_rx_thread, channel,
-				       "glink-%s", channel->name);
-	if (IS_ERR(channel->rx_task)) {
-		CH_ERR(channel, "channel thread failed to run\n");
-		rc = PTR_ERR(channel->rx_task);
-		channel->rx_task = NULL;
-		goto exit;
-	}
+	rc = qcom_glink_start_rx_thread(channel, np);
 
-	if (of_property_read_bool(np, "qcom,ch-sched-rt"))
-		sched_set_fifo_low(channel->rx_task);
-
-exit:
 	CH_INFO(channel, "Exit\n");
 	return rc;
 }
@@ -1656,8 +1701,7 @@ static int qcom_glink_announce_destroy(struct rpmsg_device *rpdev)
 
 	CH_INFO(channel, "Entered\n");
 
-	if (channel->rx_task)
-		kthread_stop(channel->rx_task);
+	qcom_glink_stop_rx_thread(channel);
 
 	CH_INFO(channel, "Exit\n");
 	return 0;
@@ -1676,6 +1720,8 @@ static void qcom_glink_destroy_ept(struct rpmsg_endpoint *ept)
 	}
 	channel->ept.cb = NULL;
 	spin_unlock_irqrestore(&channel->recv_lock, flags);
+
+	qcom_glink_stop_rx_thread(channel);
 
 	qcom_glink_send_close_req(glink, channel);
 }
