@@ -346,6 +346,11 @@ static void qcom_glink_channel_release(struct kref *ref)
 	kthread_cancel_work_sync(&channel->intent_work);
 
 	spin_lock_irqsave(&channel->recv_lock, flags);
+	if (channel->buf) {
+		kfree(channel->buf->data);
+		kfree(channel->buf);
+		channel->buf = NULL;
+	}
 	/* Remove queued intents from the IDR before freeing them */
 	list_for_each_entry_safe(intent, tmp, &channel->rx_queue, node) {
 		spin_lock(&channel->intent_lock);
