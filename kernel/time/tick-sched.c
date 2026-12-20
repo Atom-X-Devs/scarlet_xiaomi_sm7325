@@ -620,14 +620,14 @@ u64 get_cpu_idle_time_us(int cpu, u64 *last_update_time)
 	now = ktime_get();
 	if (last_update_time) {
 		update_ts_time_stats(cpu, ts, now, last_update_time);
-		idle = ts->idle_sleeptime;
+		idle = data_race(ts->idle_sleeptime);
 	} else {
-		if (ts->idle_active && !nr_iowait_cpu(cpu)) {
-			ktime_t delta = ktime_sub(now, ts->idle_entrytime);
+		if (data_race(ts->idle_active) && !nr_iowait_cpu(cpu)) {
+			ktime_t delta = ktime_sub(now, data_race(ts->idle_entrytime));
 
-			idle = ktime_add(ts->idle_sleeptime, delta);
+			idle = ktime_add(data_race(ts->idle_sleeptime), delta);
 		} else {
-			idle = ts->idle_sleeptime;
+			idle = data_race(ts->idle_sleeptime);
 		}
 	}
 
