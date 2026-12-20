@@ -76,7 +76,7 @@ static bool kgsl_sync_fence_has_signaled(struct dma_fence *fence)
 	struct kgsl_sync_timeline *ktimeline = kfence->parent;
 	unsigned int ts = kfence->timestamp;
 
-	return (timestamp_cmp(ktimeline->last_timestamp, ts) >= 0);
+	return data_race(timestamp_cmp(ktimeline->last_timestamp, ts) >= 0);
 }
 
 static bool kgsl_enable_signaling(struct dma_fence *fence)
@@ -268,7 +268,7 @@ static void kgsl_sync_timeline_value_str(struct dma_fence *fence,
 	spin_unlock_irqrestore(&ktimeline->lock, flags);
 
 	/* Get the last signaled timestamp if the context is not valid */
-	timestamp_queued = ktimeline->last_timestamp;
+	timestamp_queued = data_race(ktimeline->last_timestamp);
 	timestamp_retired = timestamp_queued;
 	if (context) {
 		kgsl_readtimestamp(ktimeline->device, context,
@@ -281,7 +281,7 @@ static void kgsl_sync_timeline_value_str(struct dma_fence *fence,
 	}
 
 	snprintf(str, size, "%u queued:%u retired:%u",
-		ktimeline->last_timestamp,
+		data_race(ktimeline->last_timestamp),
 		timestamp_queued, timestamp_retired);
 
 put_timeline:
