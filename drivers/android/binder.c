@@ -5012,7 +5012,7 @@ retry:
 	thread->looper |= BINDER_LOOPER_STATE_WAITING;
 
 	trace_binder_wait_for_work(wait_for_proc_work,
-				   !!thread->transaction_stack,
+				   !!data_race(thread->transaction_stack),
 				   !binder_worklist_empty(proc, &thread->todo));
 	if (wait_for_proc_work) {
 		if (!(thread->looper & (BINDER_LOOPER_STATE_REGISTERED |
