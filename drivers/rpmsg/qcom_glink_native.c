@@ -258,6 +258,7 @@ struct glink_channel {
 
 static const struct rpmsg_endpoint_ops glink_endpoint_ops;
 static void qcom_glink_destroy_ept(struct rpmsg_endpoint *ept);
+static void qcom_glink_stop_rx_thread(struct glink_channel *channel);
 
 #define RPM_CMD_VERSION			0
 #define RPM_CMD_VERSION_ACK		1
@@ -336,6 +337,7 @@ static void qcom_glink_channel_release(struct kref *ref)
 	int iid;
 
 	CH_INFO(channel, "\n");
+	qcom_glink_stop_rx_thread(channel);
 	channel->intent_req_result = false;
 	atomic_inc(&channel->intent_req_acked);
 	wake_up(&channel->intent_req_ack);
