@@ -260,7 +260,7 @@ static inline void __sbitmap_for_each_set(struct sbitmap *sb,
 					   sb->depth - scanned);
 
 		scanned += depth;
-		word = sb->map[index].word & ~sb->map[index].cleared;
+		word = data_race(sb->map[index].word & ~sb->map[index].cleared);
 		if (!word)
 			goto next;
 
