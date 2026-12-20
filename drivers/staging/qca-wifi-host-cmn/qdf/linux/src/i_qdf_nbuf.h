@@ -2332,7 +2332,7 @@ __qdf_nbuf_queue_head_dequeue(struct sk_buff_head *skb_queue_head)
 static inline
 uint32_t __qdf_nbuf_queue_head_qlen(struct sk_buff_head *skb_queue_head)
 {
-	return skb_queue_head->qlen;
+	return data_race(skb_queue_head->qlen);
 }
 
 static inline
