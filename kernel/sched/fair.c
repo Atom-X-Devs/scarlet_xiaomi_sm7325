@@ -78,9 +78,13 @@ int __weak arch_asym_cpu_priority(int cpu)
 /*
  * The margin used when comparing utilization with CPU capacity.
  *
- * (default: ~20%)
+ * (default: ~15% for yupik SoC with 300 Hz tick rate, otherwise ~20%)
  */
+#if defined(CONFIG_ARCH_YUPIK) && defined(CONFIG_HZ_300)
+#define fits_capacity(cap, max) ((cap) < (max) * 867 / 1024)
+#else
 #define fits_capacity(cap, max)	((cap) * 1280 < (max) * 1024)
+#endif
 
 /*
  * The margin used when comparing CPU capacities.
