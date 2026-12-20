@@ -362,8 +362,8 @@ static inline u64 timekeeping_delta_to_ns(const struct tk_read_base *tkr, u64 de
 {
 	u64 nsec;
 
-	nsec = delta * tkr->mult + tkr->xtime_nsec;
-	nsec >>= tkr->shift;
+	nsec = delta * data_race(tkr->mult) + data_race(tkr->xtime_nsec);
+	nsec >>= data_race(tkr->shift);
 
 	/* If arch requires, add in get_arch_timeoffset() */
 	return nsec + arch_gettimeoffset();
@@ -459,13 +459,13 @@ static __always_inline u64 __ktime_get_fast_ns(struct tk_fast *tkf)
 	do {
 		seq = raw_read_seqcount_latch(&tkf->seq);
 		tkr = tkf->base + (seq & 0x01);
-		now = ktime_to_ns(tkr->base);
+		now = ktime_to_ns(data_race(tkr->base));
 
 		now += timekeeping_delta_to_ns(tkr,
 				clocksource_delta(
 					tk_clock_read(tkr),
-					tkr->cycle_last,
-					tkr->mask));
+					data_race(tkr->cycle_last),
+					data_race(tkr->mask)));
 	} while (read_seqcount_retry(&tkf->seq, seq));
 
 	return now;
