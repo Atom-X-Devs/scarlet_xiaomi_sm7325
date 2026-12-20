@@ -948,7 +948,7 @@ static void css_set_move_task(struct task_struct *task,
 		 * against cgroup_exit() changing the css_set to
 		 * init_css_set and dropping the old one.
 		 */
-		WARN_ON_ONCE(task->flags & PF_EXITING);
+		WARN_ON_ONCE(data_race(task->flags & PF_EXITING));
 
 		cgroup_move_task(task, to_cset);
 		list_add_tail(&task->cg_list, use_mg_tasks ? &to_cset->mg_tasks :
