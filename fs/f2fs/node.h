@@ -256,7 +256,7 @@ static inline nid_t nid_of_node(struct page *node_page)
 static inline unsigned int ofs_of_node(struct page *node_page)
 {
 	struct f2fs_node *rn = F2FS_NODE(node_page);
-	unsigned flag = le32_to_cpu(rn->footer.flag);
+	unsigned flag = data_race(le32_to_cpu(rn->footer.flag));
 	return flag >> OFFSET_BIT_SHIFT;
 }
 
@@ -411,7 +411,7 @@ static inline void clear_cold_data(struct page *page)
 static inline int is_node(struct page *page, int type)
 {
 	struct f2fs_node *rn = F2FS_NODE(page);
-	return le32_to_cpu(rn->footer.flag) & (1 << type);
+	return data_race(le32_to_cpu(rn->footer.flag)) & (1 << type);
 }
 
 #define is_cold_node(page)	is_node(page, COLD_BIT_SHIFT)
