@@ -67,7 +67,7 @@ int v4l2_event_dequeue(struct v4l2_fh *fh, struct v4l2_event *event,
 
 	do {
 		ret = wait_event_interruptible(fh->wait,
-					       fh->navailable != 0);
+					       data_race(fh->navailable) != 0);
 		if (ret < 0)
 			break;
 
