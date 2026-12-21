@@ -130,7 +130,13 @@ static bool sde_fence_signaled(struct dma_fence *fence)
 	struct sde_fence *f = to_sde_fence(fence);
 	bool status;
 
-	status = ((int)(fence->seqno - f->ctx->done_count) <= 0);
+	/*
+	 * done_count is incremented under ctx->lock in sde_fence_signal()
+	 * while dma_fence .signaled callbacks are invoked locklessly; a
+	 * stale read only makes poll() report the fence not-ready once,
+	 * after which it is re-polled.
+	 */
+	status = ((int)(fence->seqno - data_race(f->ctx->done_count)) <= 0);
 	SDE_DEBUG("status:%d fence seq:%llu and timeline:%d\n",
 			status, fence->seqno, f->ctx->done_count);
 	return status;
