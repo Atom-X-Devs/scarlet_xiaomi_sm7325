@@ -384,10 +384,19 @@ static inline void task_context_switch_counts(struct seq_file *m,
 
 static void task_cpus_allowed(struct seq_file *m, struct task_struct *task)
 {
-	seq_printf(m, "Cpus_allowed:\t%*pb\n",
-		   cpumask_pr_args(task->cpus_ptr));
-	seq_printf(m, "Cpus_allowed_list:\t%*pbl\n",
-		   cpumask_pr_args(task->cpus_ptr));
+	unsigned long cpus[BITS_TO_LONGS(NR_CPUS)];
+	int i;
+
+	/*
+	 * task->cpus_ptr can be updated concurrently by sched_setaffinity()
+	 * on another CPU; snapshot the mask so the seq_printf() below reads
+	 * a consistent copy.
+	 */
+	for (i = 0; i < BITS_TO_LONGS(nr_cpu_ids); i++)
+		cpus[i] = data_race(task->cpus_ptr->bits[i]);
+
+	seq_printf(m, "Cpus_allowed:\t%*pb\n", nr_cpu_ids, cpus);
+	seq_printf(m, "Cpus_allowed_list:\t%*pbl\n", nr_cpu_ids, cpus);
 }
 
 static inline void task_core_dumping(struct seq_file *m, struct mm_struct *mm)
