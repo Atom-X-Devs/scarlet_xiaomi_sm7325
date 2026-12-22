@@ -46,7 +46,7 @@ struct binder_buffer {
 				/* by address */
 	unsigned free:1;
 	unsigned clear_on_free:1;
-	unsigned allow_user_free:1;
+	unsigned int allow_user_free;
 	unsigned async_transaction:1;
 	unsigned oneway_spam_suspect:1;
 	unsigned debug_id:27;
