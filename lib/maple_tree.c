@@ -503,7 +503,7 @@ void mte_set_parent(struct maple_enode *enode, const struct maple_enode *parent,
  */
 static inline unsigned int mte_parent_slot(const struct maple_enode *enode)
 {
-	unsigned long val = (unsigned long) mte_to_node(enode)->parent;
+	unsigned long val = (unsigned long)READ_ONCE(mte_to_node(enode)->parent);
 
 	/* Root. */
 	if (val & 1)
@@ -525,7 +525,7 @@ static inline unsigned int mte_parent_slot(const struct maple_enode *enode)
 static inline struct maple_node *mte_parent(const struct maple_enode *enode)
 {
 	return (void *)((unsigned long)
-			(mte_to_node(enode)->parent) & ~MAPLE_NODE_MASK);
+			(unsigned long)READ_ONCE(mte_to_node(enode)->parent) & ~MAPLE_NODE_MASK);
 }
 
 /*
