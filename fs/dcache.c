@@ -2154,7 +2154,7 @@ struct dentry *d_add_ci(struct dentry *dentry, struct inode *inode,
 		iput(inode);
 		return found;
 	}
-	if (d_in_lookup(dentry)) {
+	if (READ_ONCE(dentry->d_flags) & DCACHE_PAR_LOOKUP) {
 		found = d_alloc_parallel(dentry->d_parent, name,
 					dentry->d_wait);
 		if (IS_ERR(found) || !d_in_lookup(found)) {
@@ -2536,7 +2536,7 @@ static inline void end_dir_add(struct inode *dir, unsigned n)
 
 static void d_wait_lookup(struct dentry *dentry)
 {
-	if (d_in_lookup(dentry)) {
+	if (READ_ONCE(dentry->d_flags) & DCACHE_PAR_LOOKUP) {
 		DECLARE_WAITQUEUE(wait, current);
 		add_wait_queue(dentry->d_wait, &wait);
 		do {
@@ -2544,7 +2544,7 @@ static void d_wait_lookup(struct dentry *dentry)
 			spin_unlock(&dentry->d_lock);
 			freezable_schedule_unsafe();
 			spin_lock(&dentry->d_lock);
-		} while (d_in_lookup(dentry));
+		} while (READ_ONCE(dentry->d_flags) & DCACHE_PAR_LOOKUP);
 	}
 }
 
