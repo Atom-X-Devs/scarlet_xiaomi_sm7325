@@ -92,7 +92,7 @@ static const char *pm_verb(int event)
 void device_pm_sleep_init(struct device *dev)
 {
 	dev->power.is_prepared = false;
-	dev->power.is_suspended = false;
+	WRITE_ONCE(dev->power.is_suspended, false);
 	dev->power.is_noirq_suspended = false;
 	dev->power.is_late_suspended = false;
 	init_completion(&dev->power.completion);
@@ -696,7 +696,7 @@ Skip:
 	if (skip_resume) {
 		/* Make the next phases of resume skip the device. */
 		dev->power.is_late_suspended = false;
-		dev->power.is_suspended = false;
+		WRITE_ONCE(dev->power.is_suspended, false);
 		/*
 		 * The device is going to be left in suspend, but it might not
 		 * have been in runtime suspend before the system suspended, so
@@ -866,7 +866,7 @@ static int device_resume_early(struct device *dev, pm_message_t state, bool asyn
 	}
 
 	error = dpm_run_callback(callback, dev, state, info);
-	dev->power.is_late_suspended = false;
+	WRITE_ONCE(dev->power.is_late_suspended, false);
 
  Out:
 	TRACE_RESUME(error);
@@ -968,7 +968,7 @@ static int device_resume(struct device *dev, pm_message_t state, bool async)
 	if (!dev->power.is_suspended)
 		goto Complete;
 
-	dev->power.is_suspended = false;
+	WRITE_ONCE(dev->power.is_suspended, false);
 
 	if (dev->power.direct_complete) {
 		/* Match the pm_runtime_disable() in __device_suspend(). */
@@ -1228,12 +1228,12 @@ static void dpm_superior_set_must_resume(struct device *dev)
 	int idx;
 
 	if (dev->parent)
-		dev->parent->power.must_resume = true;
+		WRITE_ONCE(dev->parent->power.must_resume, true);
 
 	idx = device_links_read_lock();
 
 	list_for_each_entry_rcu(link, &dev->links.suppliers, c_node)
-		link->supplier->power.must_resume = true;
+		WRITE_ONCE(link->supplier->power.must_resume, true);
 
 	device_links_read_unlock(idx);
 }
