@@ -591,7 +591,7 @@ static void tick_nohz_stop_idle(struct tick_sched *ts, ktime_t now)
 static void tick_nohz_start_idle(struct tick_sched *ts)
 {
 	ts->idle_entrytime = ktime_get();
-	ts->idle_active = 1;
+	WRITE_ONCE(ts->idle_active, 1);
 	sched_clock_idle_sleep_event();
 }
 
@@ -661,14 +661,14 @@ u64 get_cpu_iowait_time_us(int cpu, u64 *last_update_time)
 	now = ktime_get();
 	if (last_update_time) {
 		update_ts_time_stats(cpu, ts, now, last_update_time);
-		iowait = ts->iowait_sleeptime;
+		iowait = READ_ONCE(ts->iowait_sleeptime);
 	} else {
-		if (ts->idle_active && nr_iowait_cpu(cpu) > 0) {
-			ktime_t delta = ktime_sub(now, ts->idle_entrytime);
+		if (READ_ONCE(ts->idle_active) && nr_iowait_cpu(cpu) > 0) {
+			ktime_t delta = ktime_sub(now, READ_ONCE(ts->idle_entrytime));
 
-			iowait = ktime_add(ts->iowait_sleeptime, delta);
+			iowait = ktime_add(READ_ONCE(ts->iowait_sleeptime), delta);
 		} else {
-			iowait = ts->iowait_sleeptime;
+			iowait = READ_ONCE(ts->iowait_sleeptime);
 		}
 	}
 

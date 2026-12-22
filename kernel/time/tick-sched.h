@@ -57,7 +57,7 @@ struct tick_sched {
 
 	unsigned int			inidle		: 1;
 	unsigned int			tick_stopped	: 1;
-	unsigned int			idle_active	: 1;
+	u8				idle_active;
 	unsigned int			do_timer_last	: 1;
 	unsigned int			got_idle_tick	: 1;
 
