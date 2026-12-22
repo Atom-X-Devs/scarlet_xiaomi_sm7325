@@ -133,19 +133,23 @@ void blk_add_timer(struct request *req)
 	 */
 	expiry = blk_rq_timeout(round_jiffies_up(expiry));
 
-	if (!timer_pending(&q->timeout) ||
-	    time_before(expiry, q->timeout.expires)) {
-		unsigned long diff = q->timeout.expires - expiry;
+	{
+		unsigned long cur_expiry = READ_ONCE(q->timeout.expires);
 
-		/*
-		 * Due to added timer slack to group timers, the timer
-		 * will often be a little in front of what we asked for.
-		 * So apply some tolerance here too, otherwise we keep
-		 * modifying the timer because expires for value X
-		 * will be X + something.
-		 */
-		if (!timer_pending(&q->timeout) || (diff >= HZ / 2))
-			mod_timer(&q->timeout, expiry);
+		if (!timer_pending(&q->timeout) ||
+		    time_before(expiry, cur_expiry)) {
+			unsigned long diff = cur_expiry - expiry;
+
+			/*
+			 * Due to added timer slack to group timers, the timer
+			 * will often be a little in front of what we asked for.
+			 * So apply some tolerance here too, otherwise we keep
+			 * modifying the timer because expires for value X
+			 * will be X + something.
+			 */
+			if (!timer_pending(&q->timeout) || (diff >= HZ / 2))
+				mod_timer(&q->timeout, expiry);
+		}
 	}
 
 }
