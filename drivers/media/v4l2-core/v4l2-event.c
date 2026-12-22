@@ -180,7 +180,7 @@ EXPORT_SYMBOL_GPL(v4l2_event_queue_fh);
 
 int v4l2_event_pending(struct v4l2_fh *fh)
 {
-	return fh->navailable;
+	return READ_ONCE(fh->navailable);
 }
 EXPORT_SYMBOL_GPL(v4l2_event_pending);
 
