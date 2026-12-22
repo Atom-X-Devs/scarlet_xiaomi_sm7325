@@ -689,7 +689,7 @@ static void hal_reg_write_work(void *arg)
 
 	/* Make sure q_elem consistent in the memory for multi-cores */
 	qdf_rmb();
-	if (!q_elem->valid)
+	if (!READ_ONCE(q_elem->valid))
 		return;
 
 	q_depth = qdf_atomic_read(&hal->stats.wstats.q_depth);
@@ -703,7 +703,7 @@ static void hal_reg_write_work(void *arg)
 
 	while (true) {
 		qdf_rmb();
-		if (!q_elem->valid)
+		if (!READ_ONCE(q_elem->valid))
 			break;
 
 		q_elem->dequeue_time = qdf_get_log_timestamp();

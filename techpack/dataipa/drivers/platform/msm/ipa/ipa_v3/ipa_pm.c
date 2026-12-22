@@ -248,7 +248,8 @@ static int calculate_throughput(void)
 	/* Create a basic array to hold throughputs*/
 	for (i = 1, n = 0; i < IPA_PM_MAX_CLIENTS; i++) {
 		client = ipa_pm_ctx->clients[i];
-		if (client != NULL && IPA_PM_STATE_ACTIVE(client->state)) {
+		if (client != NULL &&
+		    IPA_PM_STATE_ACTIVE(READ_ONCE(client->state))) {
 			/* default case */
 			if (client->group == IPA_PM_GROUP_DEFAULT) {
 				client_tput[n++] = client->throughput;
