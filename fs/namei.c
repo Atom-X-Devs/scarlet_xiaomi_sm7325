@@ -382,7 +382,7 @@ EXPORT_SYMBOL(generic_permission);
  */
 static inline int do_inode_permission(struct inode *inode, int mask)
 {
-	if (unlikely(!(inode->i_opflags & IOP_FASTPERM))) {
+	if (unlikely(!(READ_ONCE(inode->i_opflags) & IOP_FASTPERM))) {
 		if (likely(inode->i_op->permission))
 			return inode->i_op->permission(inode, mask);
 
@@ -757,7 +757,7 @@ out_dput:
 
 static inline int d_revalidate(struct dentry *dentry, unsigned int flags)
 {
-	if (unlikely(dentry->d_flags & DCACHE_OP_REVALIDATE))
+	if (unlikely(READ_ONCE(dentry->d_flags) & DCACHE_OP_REVALIDATE))
 		return dentry->d_op->d_revalidate(dentry, flags);
 	else
 		return 1;
