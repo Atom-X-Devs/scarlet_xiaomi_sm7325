@@ -1226,7 +1226,7 @@ static int ep_poll_callback(wait_queue_entry_t *wait, unsigned mode, int sync, v
 	 * EPOLLONESHOT bit that disables the descriptor when an event is received,
 	 * until the next EPOLL_CTL_MOD will be issued.
 	 */
-	if (!(epi->event.events & ~EP_PRIVATE_BITS))
+	if (!(READ_ONCE(epi->event.events) & ~EP_PRIVATE_BITS))
 		goto out_unlock;
 
 	/*
@@ -1235,7 +1235,7 @@ static int ep_poll_callback(wait_queue_entry_t *wait, unsigned mode, int sync, v
 	 * callback. We need to be able to handle both cases here, hence the
 	 * test for "key" != NULL before the event match test.
 	 */
-	if (pollflags && !(pollflags & epi->event.events))
+	if (pollflags && !(pollflags & READ_ONCE(epi->event.events)))
 		goto out_unlock;
 
 	/*
