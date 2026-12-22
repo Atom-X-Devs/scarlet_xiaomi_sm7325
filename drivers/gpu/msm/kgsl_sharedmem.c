@@ -942,7 +942,8 @@ kgsl_sharedmem_readq(const struct kgsl_memdesc *memdesc,
 	 */
 	rmb();
 	src = (uint64_t *)(memdesc->hostptr + offsetbytes);
-	*dst = *src;
+	/* the GPU may update the buffer asynchronously */
+	*dst = data_race(*src);
 	return 0;
 }
 

@@ -229,7 +229,13 @@ void kgsl_drawobj_destroy_object(struct kref *kref);
 static inline bool kgsl_drawobj_events_pending(
 		struct kgsl_drawobj_sync *syncobj)
 {
-	return !bitmap_empty(&syncobj->pending, KGSL_MAX_SYNCPOINTS);
+	/*
+	 * Pending bits are set before submission and cleared atomically by
+	 * fence/timeline callbacks. During retirement, a stale nonzero
+	 * snapshot only causes another dispatcher retry.
+	 */
+	return !!(READ_ONCE(syncobj->pending) &
+		  GENMASK(KGSL_MAX_SYNCPOINTS - 1, 0));
 }
 
 static inline bool kgsl_drawobj_event_pending(
