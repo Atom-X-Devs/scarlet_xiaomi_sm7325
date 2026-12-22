@@ -1958,7 +1958,7 @@ hal_srng_src_num_avail(void *hal_soc,
 	uint32_t hp = srng->u.src_ring.hp;
 
 	if (sync_hw_ptr) {
-		tp = *(srng->u.src_ring.tp_addr);
+		tp = READ_ONCE(*srng->u.src_ring.tp_addr);
 		srng->u.src_ring.cached_tp = tp;
 	} else {
 		tp = srng->u.src_ring.cached_tp;
