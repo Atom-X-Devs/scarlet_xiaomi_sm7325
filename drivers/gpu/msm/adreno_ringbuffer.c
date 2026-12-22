@@ -74,7 +74,7 @@ static void adreno_ringbuffer_wptr(struct adreno_device *adreno_dev,
 	spin_lock_irqsave(&rb->preempt_lock, flags);
 	if (adreno_in_preempt_state(adreno_dev, ADRENO_PREEMPT_NONE)) {
 
-		if (adreno_dev->cur_rb == rb) {
+		if (READ_ONCE(adreno_dev->cur_rb) == rb) {
 			/*
 			 * Let the pwrscale policy know that new commands have
 			 * been submitted.
@@ -96,7 +96,7 @@ static void adreno_ringbuffer_wptr(struct adreno_device *adreno_dev,
 		 * machine. Set things up so that we write the wptr to the
 		 * hardware eventually.
 		 */
-		if (adreno_dev->cur_rb == rb)
+		if (READ_ONCE(adreno_dev->cur_rb) == rb)
 			rb->skip_inline_wptr = true;
 	}
 

@@ -71,7 +71,7 @@ static inline bool drawqueue_is_current(
 	struct adreno_ringbuffer *rb = DRAWQUEUE_RB(drawqueue);
 	struct adreno_device *adreno_dev = ADRENO_RB_DEVICE(rb);
 
-	return (adreno_dev->cur_rb == rb);
+	return (READ_ONCE(adreno_dev->cur_rb) == rb);
 }
 
 static void _add_context(struct adreno_device *adreno_dev,
