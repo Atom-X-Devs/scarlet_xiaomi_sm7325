@@ -563,7 +563,7 @@ trigger_dyntick_cpu(struct timer_base *base, struct timer_list *timer)
 	 * timer is not deferrable. If the other CPU is on the way to idle
 	 * then it can't set base->is_idle as we hold the base lock:
 	 */
-	if (base->is_idle)
+	if (READ_ONCE(base->is_idle))
 		wake_up_nohz_cpu(base->cpu);
 }
 
@@ -1747,7 +1747,7 @@ void timer_clear_idle(void)
 	 * sending the IPI a few instructions smaller for the cost of taking
 	 * the lock in the exit from idle path.
 	 */
-	base->is_idle = false;
+	WRITE_ONCE(base->is_idle, false);
 }
 #endif
 
@@ -2003,7 +2003,7 @@ int timers_prepare_cpu(unsigned int cpu)
 		base->next_expiry = base->clk + NEXT_TIMER_MAX_DELTA;
 		base->next_expiry_recalc = false;
 		base->timers_pending = false;
-		base->is_idle = false;
+		WRITE_ONCE(base->is_idle, false);
 	}
 	return 0;
 }
