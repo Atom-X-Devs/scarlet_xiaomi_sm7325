@@ -156,7 +156,7 @@ static inline bool freezer_should_skip(struct task_struct *p)
 	 * clearing %PF_FREEZER_SKIP.
 	 */
 	smp_mb();
-	return p->flags & PF_FREEZER_SKIP;
+	return READ_ONCE(p->flags) & PF_FREEZER_SKIP;
 }
 
 /*
