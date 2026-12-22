@@ -2511,7 +2511,7 @@ static void cgroup_migrate_add_task(struct task_struct *task,
 	lockdep_assert_held(&css_set_lock);
 
 	/* @task either already exited or can't exit until the end */
-	if (task->flags & PF_EXITING)
+	if (READ_ONCE(task->flags) & PF_EXITING)
 		return;
 
 	/* leave @task alone if post_fork() hasn't linked it yet */
@@ -3019,7 +3019,7 @@ struct task_struct *cgroup_procs_write_start(char *buf, bool threadgroup,
 	 * become trapped in a cpuset, or RT kthread may be born in a
 	 * cgroup with no rt_runtime allocated.  Just say no.
 	 */
-	if (tsk->no_cgroup_migration || (tsk->flags & PF_NO_SETAFFINITY)) {
+	if (tsk->no_cgroup_migration || (READ_ONCE(tsk->flags) & PF_NO_SETAFFINITY)) {
 		tsk = ERR_PTR(-EINVAL);
 		goto out_unlock_threadgroup;
 	}
