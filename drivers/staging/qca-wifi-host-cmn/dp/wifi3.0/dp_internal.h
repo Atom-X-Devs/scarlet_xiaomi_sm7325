@@ -20,6 +20,7 @@
 #ifndef _DP_INTERNAL_H_
 #define _DP_INTERNAL_H_
 
+#include <linux/compiler.h>
 #include "dp_types.h"
 
 #define RX_BUFFER_SIZE_PKTLOG_LITE 1024
@@ -230,25 +231,25 @@ while (0)
 #define DP_STATS_INC(_handle, _field, _delta) \
 { \
 	if (likely(_handle)) \
-		_handle->stats._field += _delta; \
+		data_race(_handle->stats._field += _delta); \
 }
 
 #define DP_STATS_INCC(_handle, _field, _delta, _cond) \
 { \
 	if (_cond && likely(_handle)) \
-		_handle->stats._field += _delta; \
+		data_race(_handle->stats._field += _delta); \
 }
 
 #define DP_STATS_DEC(_handle, _field, _delta) \
 { \
 	if (likely(_handle)) \
-		_handle->stats._field -= _delta; \
+		data_race(_handle->stats._field -= _delta); \
 }
 
 #define DP_STATS_UPD(_handle, _field, _delta) \
 { \
 	if (likely(_handle)) \
-		_handle->stats._field = _delta; \
+		data_race(_handle->stats._field = _delta); \
 }
 
 #define DP_STATS_INC_PKT(_handle, _field, _count, _bytes) \
@@ -265,7 +266,7 @@ while (0)
 
 #define DP_STATS_AGGR(_handle_a, _handle_b, _field) \
 { \
-	_handle_a->stats._field += _handle_b->stats._field; \
+	data_race(_handle_a->stats._field += _handle_b->stats._field); \
 }
 
 #define DP_STATS_AGGR_PKT(_handle_a, _handle_b, _field) \
@@ -276,7 +277,7 @@ while (0)
 
 #define DP_STATS_UPD_STRUCT(_handle_a, _handle_b, _field) \
 { \
-	_handle_a->stats._field = _handle_b->stats._field; \
+	data_race(_handle_a->stats._field = _handle_b->stats._field); \
 }
 
 #else
