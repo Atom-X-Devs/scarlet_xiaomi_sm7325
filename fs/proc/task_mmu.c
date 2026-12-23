@@ -43,30 +43,35 @@ void task_mem(struct seq_file *m, struct mm_struct *mm)
 	 * and rss too, which will usually be the higher.  Barriers? not
 	 * worth the effort, such snapshots can always be inconsistent.
 	 */
-	hiwater_vm = total_vm = mm->total_vm;
-	if (hiwater_vm < mm->hiwater_vm)
-		hiwater_vm = mm->hiwater_vm;
+	hiwater_vm = total_vm = data_race(READ_ONCE(mm->total_vm));
+	if (hiwater_vm < data_race(READ_ONCE(mm->hiwater_vm)))
+		hiwater_vm = data_race(READ_ONCE(mm->hiwater_vm));
 	hiwater_rss = total_rss = anon + file + shmem;
-	if (hiwater_rss < mm->hiwater_rss)
-		hiwater_rss = mm->hiwater_rss;
+	if (hiwater_rss < data_race(READ_ONCE(mm->hiwater_rss)))
+		hiwater_rss = data_race(READ_ONCE(mm->hiwater_rss));
 
 	/* split executable areas between text and lib */
-	text = PAGE_ALIGN(mm->end_code) - (mm->start_code & PAGE_MASK);
-	text = min(text, mm->exec_vm << PAGE_SHIFT);
-	lib = (mm->exec_vm << PAGE_SHIFT) - text;
+	{
+		unsigned long exec_vm = data_race(READ_ONCE(mm->exec_vm));
+
+		text = PAGE_ALIGN(data_race(READ_ONCE(mm->end_code))) -
+			(data_race(READ_ONCE(mm->start_code)) & PAGE_MASK);
+		text = min(text, exec_vm << PAGE_SHIFT);
+		lib = (exec_vm << PAGE_SHIFT) - text;
+	}
 
 	swap = get_mm_counter(mm, MM_SWAPENTS);
 	SEQ_PUT_DEC("VmPeak:\t", hiwater_vm);
 	SEQ_PUT_DEC(" kB\nVmSize:\t", total_vm);
-	SEQ_PUT_DEC(" kB\nVmLck:\t", mm->locked_vm);
+	SEQ_PUT_DEC(" kB\nVmLck:\t", data_race(READ_ONCE(mm->locked_vm)));
 	SEQ_PUT_DEC(" kB\nVmPin:\t", atomic64_read(&mm->pinned_vm));
 	SEQ_PUT_DEC(" kB\nVmHWM:\t", hiwater_rss);
 	SEQ_PUT_DEC(" kB\nVmRSS:\t", total_rss);
 	SEQ_PUT_DEC(" kB\nRssAnon:\t", anon);
 	SEQ_PUT_DEC(" kB\nRssFile:\t", file);
 	SEQ_PUT_DEC(" kB\nRssShmem:\t", shmem);
-	SEQ_PUT_DEC(" kB\nVmData:\t", mm->data_vm);
-	SEQ_PUT_DEC(" kB\nVmStk:\t", mm->stack_vm);
+	SEQ_PUT_DEC(" kB\nVmData:\t", data_race(READ_ONCE(mm->data_vm)));
+	SEQ_PUT_DEC(" kB\nVmStk:\t", data_race(READ_ONCE(mm->stack_vm)));
 	seq_put_decimal_ull_width(m,
 		    " kB\nVmExe:\t", text >> 10, 8);
 	seq_put_decimal_ull_width(m,
@@ -90,11 +95,13 @@ unsigned long task_statm(struct mm_struct *mm,
 {
 	*shared = get_mm_counter(mm, MM_FILEPAGES) +
 			get_mm_counter(mm, MM_SHMEMPAGES);
-	*text = (PAGE_ALIGN(mm->end_code) - (mm->start_code & PAGE_MASK))
+	*text = (PAGE_ALIGN(data_race(READ_ONCE(mm->end_code))) -
+		 (data_race(READ_ONCE(mm->start_code)) & PAGE_MASK))
 								>> PAGE_SHIFT;
-	*data = mm->data_vm + mm->stack_vm;
+	*data = data_race(READ_ONCE(mm->data_vm)) +
+		data_race(READ_ONCE(mm->stack_vm));
 	*resident = *shared + get_mm_counter(mm, MM_ANONPAGES);
-	return mm->total_vm;
+	return data_race(READ_ONCE(mm->total_vm));
 }
 
 #ifdef CONFIG_NUMA

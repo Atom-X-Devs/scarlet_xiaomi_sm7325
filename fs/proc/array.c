@@ -534,8 +534,8 @@ static int do_task_stat(struct seq_file *m, struct pid_namespace *ns,
 	if (permitted && (!whole || num_threads < 2))
 		wchan = get_wchan(task);
 	if (!whole) {
-		min_flt = task->min_flt;
-		maj_flt = task->maj_flt;
+		min_flt = data_race(READ_ONCE(task->min_flt));
+		maj_flt = data_race(READ_ONCE(task->maj_flt));
 		task_cputime_adjusted(task, &utime, &stime);
 		gtime = task_gtime(task);
 	}
