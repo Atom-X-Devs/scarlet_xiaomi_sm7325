@@ -135,26 +135,30 @@ static void clk_pm_runtime_put(struct clk_core *core)
 static void clk_prepare_lock(void)
 {
 	if (!mutex_trylock(&prepare_lock)) {
-		if (prepare_owner == current) {
-			prepare_refcnt++;
+		if (data_race(READ_ONCE(prepare_owner)) == current) {
+			WRITE_ONCE(prepare_refcnt, READ_ONCE(prepare_refcnt) + 1);
 			return;
 		}
 		mutex_lock(&prepare_lock);
 	}
-	WARN_ON_ONCE(prepare_owner != NULL);
-	WARN_ON_ONCE(prepare_refcnt != 0);
-	prepare_owner = current;
-	prepare_refcnt = 1;
+	WARN_ON_ONCE(data_race(READ_ONCE(prepare_owner)) != NULL);
+	WARN_ON_ONCE(data_race(READ_ONCE(prepare_refcnt)) != 0);
+	WRITE_ONCE(prepare_owner, current);
+	WRITE_ONCE(prepare_refcnt, 1);
 }
 
 static void clk_prepare_unlock(void)
 {
-	WARN_ON_ONCE(prepare_owner != current);
-	WARN_ON_ONCE(prepare_refcnt == 0);
+	int refcnt;
 
-	if (--prepare_refcnt)
+	WARN_ON_ONCE(data_race(READ_ONCE(prepare_owner)) != current);
+	WARN_ON_ONCE(data_race(READ_ONCE(prepare_refcnt)) == 0);
+
+	refcnt = data_race(READ_ONCE(prepare_refcnt)) - 1;
+	WRITE_ONCE(prepare_refcnt, refcnt);
+	if (refcnt)
 		return;
-	prepare_owner = NULL;
+	WRITE_ONCE(prepare_owner, NULL);
 	mutex_unlock(&prepare_lock);
 }
 
@@ -170,8 +174,8 @@ static unsigned long clk_enable_lock(void)
 	 */
 	if (!IS_ENABLED(CONFIG_SMP) ||
 	    !spin_trylock_irqsave(&enable_lock, flags)) {
-		if (enable_owner == current) {
-			enable_refcnt++;
+		if (data_race(READ_ONCE(enable_owner)) == current) {
+			data_race(enable_refcnt++);
 			__acquire(enable_lock);
 			if (!IS_ENABLED(CONFIG_SMP))
 				local_save_flags(flags);
@@ -179,24 +183,24 @@ static unsigned long clk_enable_lock(void)
 		}
 		spin_lock_irqsave(&enable_lock, flags);
 	}
-	WARN_ON_ONCE(enable_owner != NULL);
-	WARN_ON_ONCE(enable_refcnt != 0);
-	enable_owner = current;
-	enable_refcnt = 1;
+	WARN_ON_ONCE(data_race(READ_ONCE(enable_owner)) != NULL);
+	WARN_ON_ONCE(data_race(READ_ONCE(enable_refcnt)) != 0);
+	data_race(enable_owner = current);
+	data_race(enable_refcnt = 1);
 	return flags;
 }
 
 static void clk_enable_unlock(unsigned long flags)
 	__releases(enable_lock)
 {
-	WARN_ON_ONCE(enable_owner != current);
-	WARN_ON_ONCE(enable_refcnt == 0);
+	WARN_ON_ONCE(data_race(READ_ONCE(enable_owner)) != current);
+	WARN_ON_ONCE(data_race(READ_ONCE(enable_refcnt)) == 0);
 
-	if (--enable_refcnt) {
+	if (data_race(--enable_refcnt)) {
 		__release(enable_lock);
 		return;
 	}
-	enable_owner = NULL;
+	data_race(enable_owner = NULL);
 	spin_unlock_irqrestore(&enable_lock, flags);
 }
 
