@@ -253,7 +253,7 @@ void refresh_zone_stat_thresholds(void)
 	/* Zero current pgdat thresholds */
 	for_each_online_pgdat(pgdat) {
 		for_each_online_cpu(cpu) {
-			per_cpu_ptr(pgdat->per_cpu_nodestats, cpu)->stat_threshold = 0;
+			WRITE_ONCE(per_cpu_ptr(pgdat->per_cpu_nodestats, cpu)->stat_threshold, 0);
 		}
 	}
 
@@ -266,13 +266,14 @@ void refresh_zone_stat_thresholds(void)
 		for_each_online_cpu(cpu) {
 			int pgdat_threshold;
 
-			per_cpu_ptr(zone->pageset, cpu)->stat_threshold
-							= threshold;
+			WRITE_ONCE(per_cpu_ptr(zone->pageset, cpu)->stat_threshold,
+				   threshold);
 
 			/* Base nodestat threshold on the largest populated zone. */
-			pgdat_threshold = per_cpu_ptr(pgdat->per_cpu_nodestats, cpu)->stat_threshold;
-			per_cpu_ptr(pgdat->per_cpu_nodestats, cpu)->stat_threshold
-				= max(threshold, pgdat_threshold);
+			pgdat_threshold = data_race(READ_ONCE(
+				per_cpu_ptr(pgdat->per_cpu_nodestats, cpu)->stat_threshold));
+			WRITE_ONCE(per_cpu_ptr(pgdat->per_cpu_nodestats, cpu)->stat_threshold,
+				   max(threshold, pgdat_threshold));
 		}
 
 		/*
@@ -303,8 +304,8 @@ void set_pgdat_percpu_threshold(pg_data_t *pgdat,
 
 		threshold = (*calculate_pressure)(zone);
 		for_each_online_cpu(cpu)
-			per_cpu_ptr(zone->pageset, cpu)->stat_threshold
-							= threshold;
+			WRITE_ONCE(per_cpu_ptr(zone->pageset, cpu)->stat_threshold,
+				   threshold);
 	}
 }
 
@@ -323,7 +324,7 @@ void __mod_zone_page_state(struct zone *zone, enum zone_stat_item item,
 
 	x = delta + __this_cpu_read(*p);
 
-	t = __this_cpu_read(pcp->stat_threshold);
+	t = data_race(__this_cpu_read(pcp->stat_threshold));
 
 	if (unlikely(x > t || x < -t)) {
 		zone_page_state_add(x, zone, item);
@@ -343,7 +344,7 @@ void __mod_node_page_state(struct pglist_data *pgdat, enum node_stat_item item,
 
 	x = delta + __this_cpu_read(*p);
 
-	t = __this_cpu_read(pcp->stat_threshold);
+	t = data_race(__this_cpu_read(pcp->stat_threshold));
 
 	if (unlikely(x > t || x < -t)) {
 		node_page_state_add(x, pgdat, item);
@@ -383,7 +384,7 @@ void __inc_zone_state(struct zone *zone, enum zone_stat_item item)
 	s8 v, t;
 
 	v = __this_cpu_inc_return(*p);
-	t = __this_cpu_read(pcp->stat_threshold);
+	t = data_race(__this_cpu_read(pcp->stat_threshold));
 	if (unlikely(v > t)) {
 		s8 overstep = t >> 1;
 
@@ -399,7 +400,7 @@ void __inc_node_state(struct pglist_data *pgdat, enum node_stat_item item)
 	s8 v, t;
 
 	v = __this_cpu_inc_return(*p);
-	t = __this_cpu_read(pcp->stat_threshold);
+	t = data_race(__this_cpu_read(pcp->stat_threshold));
 	if (unlikely(v > t)) {
 		s8 overstep = t >> 1;
 
@@ -427,7 +428,7 @@ void __dec_zone_state(struct zone *zone, enum zone_stat_item item)
 	s8 v, t;
 
 	v = __this_cpu_dec_return(*p);
-	t = __this_cpu_read(pcp->stat_threshold);
+	t = data_race(__this_cpu_read(pcp->stat_threshold));
 	if (unlikely(v < - t)) {
 		s8 overstep = t >> 1;
 
@@ -443,7 +444,7 @@ void __dec_node_state(struct pglist_data *pgdat, enum node_stat_item item)
 	s8 v, t;
 
 	v = __this_cpu_dec_return(*p);
-	t = __this_cpu_read(pcp->stat_threshold);
+	t = data_race(__this_cpu_read(pcp->stat_threshold));
 	if (unlikely(v < - t)) {
 		s8 overstep = t >> 1;
 
