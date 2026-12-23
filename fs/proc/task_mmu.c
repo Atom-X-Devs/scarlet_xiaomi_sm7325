@@ -81,7 +81,7 @@ void task_mem(struct seq_file *m, struct mm_struct *mm)
 
 unsigned long task_vsize(struct mm_struct *mm)
 {
-	return PAGE_SIZE * mm->total_vm;
+	return PAGE_SIZE * data_race(READ_ONCE(mm->total_vm));
 }
 
 unsigned long task_statm(struct mm_struct *mm,
