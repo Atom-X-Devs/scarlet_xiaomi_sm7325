@@ -20,6 +20,7 @@
 #ifndef _HAL_API_H_
 #define _HAL_API_H_
 
+#include <linux/compiler.h>
 #include "qdf_types.h"
 #include "qdf_util.h"
 #include "qdf_atomic.h"
@@ -1756,11 +1757,11 @@ void hal_get_sw_hptp(void *hal_soc, hal_ring_handle_t hal_ring_hdl,
 	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
 
 	if (srng->ring_dir == HAL_SRNG_SRC_RING) {
-		*headp = srng->u.src_ring.hp;
-		*tailp = *srng->u.src_ring.tp_addr;
+		*headp = data_race(READ_ONCE(srng->u.src_ring.hp));
+		*tailp = data_race(READ_ONCE(*srng->u.src_ring.tp_addr));
 	} else {
-		*tailp = srng->u.dst_ring.tp;
-		*headp = *srng->u.dst_ring.hp_addr;
+		*tailp = data_race(READ_ONCE(srng->u.dst_ring.tp));
+		*headp = data_race(READ_ONCE(*srng->u.dst_ring.hp_addr));
 	}
 }
 
