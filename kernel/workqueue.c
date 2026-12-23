@@ -1540,7 +1540,7 @@ void wq_worker_tick(struct task_struct *task)
 	if (!pwq)
 		return;
 
-	pwq->stats[PWQ_STAT_CPU_TIME] += TICK_USEC;
+	data_race(pwq->stats[PWQ_STAT_CPU_TIME] += TICK_USEC);
 
 	if (!wq_cpu_intensive_thresh_us)
 		return;
@@ -3346,7 +3346,12 @@ __acquires(&pool->lock)
 	 * point will only record its address.
 	 */
 	trace_workqueue_execute_end(work, worker->current_func);
-	pwq->stats[PWQ_STAT_COMPLETED]++;
+	/*
+	 * pwq->stats[] is only diagnostic/accounting data and is updated by
+	 * multiple workers without pool->lock, so the increment is
+	 * intentionally racy.
+	 */
+	data_race(pwq->stats[PWQ_STAT_COMPLETED]++);
 	lock_map_release(&lockdep_map);
 	if (!bh_draining)
 		lock_map_release(&pwq->wq->lockdep_map);
