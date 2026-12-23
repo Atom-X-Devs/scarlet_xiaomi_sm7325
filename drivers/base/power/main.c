@@ -715,7 +715,7 @@ Out:
 
 static bool is_async(struct device *dev)
 {
-	return dev->power.async_suspend && pm_async_enabled
+	return data_race(dev->power.async_suspend) && pm_async_enabled
 		&& !pm_trace_is_enabled();
 }
 
