@@ -81,8 +81,8 @@ static inline struct kthread *to_kthread(struct task_struct *k)
  */
 static inline struct kthread *__to_kthread(struct task_struct *p)
 {
-	void *kthread = (__force void *)p->set_child_tid;
-	if (kthread && !(p->flags & PF_KTHREAD))
+	void *kthread = (__force void *)data_race(READ_ONCE(p->set_child_tid));
+	if (kthread && !(data_race(READ_ONCE(p->flags)) & PF_KTHREAD))
 		kthread = NULL;
 	return kthread;
 }
