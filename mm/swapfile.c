@@ -1463,7 +1463,7 @@ int __swap_count(swp_entry_t entry)
 
 	si = get_swap_device(entry);
 	if (si) {
-		count = swap_count(si->swap_map[offset]);
+		count = swap_count(data_race(READ_ONCE(si->swap_map[offset])));
 		put_swap_device(si);
 	}
 	return count;
