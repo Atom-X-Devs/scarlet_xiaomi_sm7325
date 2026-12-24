@@ -237,12 +237,12 @@ static inline void irqd_clr_managed_shutdown(struct irq_data *d)
 
 static inline void irqd_clear(struct irq_data *d, unsigned int mask)
 {
-	__irqd_to_state(d) &= ~mask;
+	WRITE_ONCE(__irqd_to_state(d), READ_ONCE(__irqd_to_state(d)) & ~mask);
 }
 
 static inline void irqd_set(struct irq_data *d, unsigned int mask)
 {
-	__irqd_to_state(d) |= mask;
+	WRITE_ONCE(__irqd_to_state(d), READ_ONCE(__irqd_to_state(d)) | mask);
 }
 
 static inline bool irqd_has_set(struct irq_data *d, unsigned int mask)

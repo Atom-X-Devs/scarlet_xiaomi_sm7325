@@ -351,7 +351,7 @@ static inline bool irqd_irq_masked(struct irq_data *d)
 
 static inline bool irqd_irq_inprogress(struct irq_data *d)
 {
-	return __irqd_to_state(d) & IRQD_IRQ_INPROGRESS;
+	return READ_ONCE(__irqd_to_state(d)) & IRQD_IRQ_INPROGRESS;
 }
 
 static inline bool irqd_is_wakeup_armed(struct irq_data *d)
