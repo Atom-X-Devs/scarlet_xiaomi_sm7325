@@ -13,6 +13,7 @@
 
 #include <linux/fsnotify_backend.h>
 #include "fsnotify.h"
+#include <linux/compiler.h>
 
 /*
  * Clear all of the marks on an inode when it is being evicted from core
@@ -152,7 +153,7 @@ int __fsnotify_parent(const struct path *path, struct dentry *dentry, __u32 mask
 	if (!dentry)
 		dentry = path->dentry;
 
-	if (!(dentry->d_flags & DCACHE_FSNOTIFY_PARENT_WATCHED))
+	if (!(data_race(dentry->d_flags) & DCACHE_FSNOTIFY_PARENT_WATCHED))
 		return 0;
 
 	parent = dget_parent(dentry);
