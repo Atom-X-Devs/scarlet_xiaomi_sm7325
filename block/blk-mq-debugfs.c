@@ -702,7 +702,9 @@ static int ctx_completed_show(void *data, struct seq_file *m)
 {
 	struct blk_mq_ctx *ctx = data;
 
-	seq_printf(m, "%lu %lu\n", ctx->rq_completed[1], ctx->rq_completed[0]);
+	seq_printf(m, "%lu %lu\n",
+		(unsigned long)atomic_long_read(&ctx->rq_completed[1]),
+		(unsigned long)atomic_long_read(&ctx->rq_completed[0]));
 	return 0;
 }
 
@@ -711,7 +713,8 @@ static ssize_t ctx_completed_write(void *data, const char __user *buf,
 {
 	struct blk_mq_ctx *ctx = data;
 
-	ctx->rq_completed[0] = ctx->rq_completed[1] = 0;
+	atomic_long_set(&ctx->rq_completed[0], 0);
+	atomic_long_set(&ctx->rq_completed[1], 0);
 	return count;
 }
 

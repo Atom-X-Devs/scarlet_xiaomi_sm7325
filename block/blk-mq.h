@@ -30,7 +30,7 @@ struct blk_mq_ctx {
 	unsigned long		rq_merged;
 
 	/* incremented at completion time */
-	unsigned long		____cacheline_aligned_in_smp rq_completed[2];
+	atomic_long_t		____cacheline_aligned_in_smp rq_completed[2];
 
 	struct request_queue	*queue;
 	struct blk_mq_ctxs      *ctxs;
