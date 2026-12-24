@@ -1337,7 +1337,7 @@ static int __device_suspend_noirq(struct device *dev, pm_message_t state, bool a
 Run:
 	error = dpm_run_callback(callback, dev, state, info);
 	if (error) {
-		async_error = error;
+		WRITE_ONCE(async_error, error);
 		goto Complete;
 	}
 
@@ -1886,7 +1886,7 @@ int dpm_suspend(pm_message_t state)
 		if (!list_empty(&dev->power.entry))
 			list_move(&dev->power.entry, &dpm_suspended_list);
 		put_device(dev);
-		if (async_error)
+		if (READ_ONCE(async_error))
 			break;
 	}
 	mutex_unlock(&dpm_list_mtx);
