@@ -9,6 +9,7 @@
 #include <linux/cpu.h>
 #include <linux/module.h>
 #include <linux/debugobjects.h>
+#include <linux/compiler.h>
 
 #ifdef CONFIG_HOTPLUG_CPU
 static LIST_HEAD(percpu_counters);
@@ -109,10 +110,10 @@ s64 __percpu_counter_sum(struct percpu_counter *fbc)
 	unsigned long flags;
 
 	raw_spin_lock_irqsave(&fbc->lock, flags);
-	ret = fbc->count;
+	ret = data_race(fbc->count);
 	for_each_online_cpu(cpu) {
 		s32 *pcount = per_cpu_ptr(fbc->counters, cpu);
-		ret += *pcount;
+		ret += data_race(*pcount);
 	}
 	raw_spin_unlock_irqrestore(&fbc->lock, flags);
 	return ret;
