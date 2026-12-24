@@ -23,6 +23,7 @@
 #include <linux/clkdev.h>
 
 #include "clk.h"
+#include <linux/compiler.h>
 
 static DEFINE_SPINLOCK(enable_lock);
 static DEFINE_MUTEX(prepare_lock);
@@ -913,7 +914,7 @@ static int clk_core_prepare(struct clk_core *core)
 	if (!core)
 		return 0;
 
-	if (core->prepare_count == 0) {
+	if (data_race(core->prepare_count) == 0) {
 		ret = clk_pm_runtime_get(core);
 		if (ret)
 			return ret;
@@ -933,7 +934,7 @@ static int clk_core_prepare(struct clk_core *core)
 			goto unprepare;
 	}
 
-	core->prepare_count++;
+	core->prepare_count = data_race(core->prepare_count) + 1;
 
 	/*
 	 * CLK_SET_RATE_GATE is a special case of clock protection
@@ -1051,7 +1052,7 @@ static int clk_core_enable(struct clk_core *core)
 	if (!core)
 		return 0;
 
-	if (WARN(core->prepare_count == 0,
+	if (WARN(data_race(core->prepare_count) == 0,
 	    "Enabling unprepared %s\n", core->name))
 		return -ESHUTDOWN;
 
