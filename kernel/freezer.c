@@ -168,7 +168,7 @@ bool set_freezable(void)
 	 * condition is visible to try_to_freeze() below.
 	 */
 	spin_lock_irq(&freezer_lock);
-	current->flags &= ~PF_NOFREEZE;
+	WRITE_ONCE(current->flags, READ_ONCE(current->flags) & ~PF_NOFREEZE);
 	spin_unlock_irq(&freezer_lock);
 
 	return try_to_freeze();
