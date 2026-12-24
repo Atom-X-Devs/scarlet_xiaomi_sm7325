@@ -130,7 +130,7 @@ struct n_tty_data {
 
 static inline size_t read_cnt(struct n_tty_data *ldata)
 {
-	return ldata->read_head - ldata->read_tail;
+	return ldata->read_head - READ_ONCE(ldata->read_tail);
 }
 
 static inline unsigned char read_buf(struct n_tty_data *ldata, size_t i)
@@ -257,7 +257,7 @@ static void n_tty_check_throttle(struct tty_struct *tty)
 	 * mode.  We don't want to throttle the driver if we're in
 	 * canonical mode and don't have a newline yet!
 	 */
-	if (ldata->icanon && ldata->canon_head == ldata->read_tail)
+	if (ldata->icanon && ldata->canon_head == READ_ONCE(ldata->read_tail))
 		return;
 
 	while (1) {
