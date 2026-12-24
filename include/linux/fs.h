@@ -974,8 +974,8 @@ struct file_ra_state {
  */
 static inline int ra_has_index(struct file_ra_state *ra, pgoff_t index)
 {
-	return (index >= ra->start &&
-		index <  ra->start + ra->size);
+	return (index >= READ_ONCE(ra->start) &&
+		index <  READ_ONCE(ra->start) + READ_ONCE(ra->size));
 }
 
 struct file {

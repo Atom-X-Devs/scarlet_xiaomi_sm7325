@@ -275,7 +275,7 @@ static unsigned long get_init_ra_size(unsigned long size, unsigned long max)
 static unsigned long get_next_ra_size(struct file_ra_state *ra,
 				      unsigned long max)
 {
-	unsigned long cur = ra->size;
+	unsigned long cur = READ_ONCE(ra->size);
 
 	if (cur < max / 16)
 		return 4 * cur;
@@ -368,9 +368,9 @@ static int try_context_readahead(struct address_space *mapping,
 	if (size >= offset)
 		size *= 2;
 
-	ra->start = offset;
-	ra->size = min(size + req_size, max);
-	ra->async_size = 1;
+	WRITE_ONCE(ra->start, offset);
+	WRITE_ONCE(ra->size, min(size + req_size, max));
+	WRITE_ONCE(ra->async_size, 1);
 
 	return 1;
 }
@@ -387,6 +387,7 @@ ondemand_readahead(struct address_space *mapping,
 	struct backing_dev_info *bdi = inode_to_bdi(mapping->host);
 	unsigned long max_pages = ra->ra_pages;
 	unsigned long add_pages;
+	unsigned long ra_size;
 	pgoff_t prev_offset;
 
 	/*
@@ -406,11 +407,12 @@ ondemand_readahead(struct address_space *mapping,
 	 * It's the expected callback offset, assume sequential access.
 	 * Ramp up sizes, and push forward the readahead window.
 	 */
-	if ((offset == (ra->start + ra->size - ra->async_size) ||
-	     offset == (ra->start + ra->size))) {
-		ra->start += ra->size;
-		ra->size = get_next_ra_size(ra, max_pages);
-		ra->async_size = ra->size;
+	if ((offset == (READ_ONCE(ra->start) + READ_ONCE(ra->size) -
+			READ_ONCE(ra->async_size)) ||
+	     offset == (READ_ONCE(ra->start) + READ_ONCE(ra->size)))) {
+		WRITE_ONCE(ra->start, READ_ONCE(ra->start) + READ_ONCE(ra->size));
+		WRITE_ONCE(ra->size, get_next_ra_size(ra, max_pages));
+		WRITE_ONCE(ra->async_size, READ_ONCE(ra->size));
 		goto readit;
 	}
 
@@ -430,11 +432,11 @@ ondemand_readahead(struct address_space *mapping,
 		if (!start || start - offset > max_pages)
 			return 0;
 
-		ra->start = start;
-		ra->size = start - offset;	/* old async_size */
-		ra->size += req_size;
-		ra->size = get_next_ra_size(ra, max_pages);
-		ra->async_size = ra->size;
+		WRITE_ONCE(ra->start, start);
+		WRITE_ONCE(ra->size, start - offset);	/* old async_size */
+		WRITE_ONCE(ra->size, READ_ONCE(ra->size) + req_size);
+		WRITE_ONCE(ra->size, get_next_ra_size(ra, max_pages));
+		WRITE_ONCE(ra->async_size, READ_ONCE(ra->size));
 		goto readit;
 	}
 
@@ -449,7 +451,7 @@ ondemand_readahead(struct address_space *mapping,
 	 * trivial case: (offset - prev_offset) == 1
 	 * unaligned reads: (offset - prev_offset) == 0
 	 */
-	prev_offset = (unsigned long long)ra->prev_pos >> PAGE_SHIFT;
+	prev_offset = (unsigned long long)READ_ONCE(ra->prev_pos) >> PAGE_SHIFT;
 	if (offset - prev_offset <= 1UL)
 		goto initial_readahead;
 
@@ -467,9 +469,10 @@ ondemand_readahead(struct address_space *mapping,
 	return __do_page_cache_readahead(mapping, filp, offset, req_size, 0);
 
 initial_readahead:
-	ra->start = offset;
-	ra->size = get_init_ra_size(req_size, max_pages);
-	ra->async_size = ra->size > req_size ? ra->size - req_size : ra->size;
+	ra_size = get_init_ra_size(req_size, max_pages);
+	WRITE_ONCE(ra->start, offset);
+	WRITE_ONCE(ra->size, ra_size);
+	WRITE_ONCE(ra->async_size, ra_size > req_size ? ra_size - req_size : ra_size);
 
 readit:
 	/*
@@ -478,14 +481,15 @@ readit:
 	 * the resulted next readahead window into the current one.
 	 * Take care of maximum IO pages as above.
 	 */
-	if (offset == ra->start && ra->size == ra->async_size) {
+	if (offset == READ_ONCE(ra->start) &&
+	    READ_ONCE(ra->size) == READ_ONCE(ra->async_size)) {
 		add_pages = get_next_ra_size(ra, max_pages);
-		if (ra->size + add_pages <= max_pages) {
-			ra->async_size = add_pages;
-			ra->size += add_pages;
+		if (READ_ONCE(ra->size) + add_pages <= max_pages) {
+			WRITE_ONCE(ra->async_size, add_pages);
+			WRITE_ONCE(ra->size, READ_ONCE(ra->size) + add_pages);
 		} else {
-			ra->size = max_pages;
-			ra->async_size = max_pages >> 1;
+			WRITE_ONCE(ra->size, max_pages);
+			WRITE_ONCE(ra->async_size, max_pages >> 1);
 		}
 	}
 

@@ -2596,9 +2596,9 @@ static struct file *do_sync_mmap_readahead(struct vm_fault *vmf)
 	 * mmap read-around
 	 */
 	fpin = maybe_unlock_mmap_for_io(vmf, fpin);
-	ra->start = max_t(long, 0, offset - ra->ra_pages / 2);
-	ra->size = ra->ra_pages;
-	ra->async_size = ra->ra_pages / 4;
+	WRITE_ONCE(ra->start, max_t(long, 0, offset - ra->ra_pages / 2));
+	WRITE_ONCE(ra->size, ra->ra_pages);
+	WRITE_ONCE(ra->async_size, ra->ra_pages / 4);
 	ra_submit(ra, mapping, file);
 	return fpin;
 }

@@ -62,7 +62,8 @@ static inline unsigned long ra_submit(struct file_ra_state *ra,
 		struct address_space *mapping, struct file *filp)
 {
 	return __do_page_cache_readahead(mapping, filp,
-					ra->start, ra->size, ra->async_size);
+					READ_ONCE(ra->start), READ_ONCE(ra->size),
+					READ_ONCE(ra->async_size));
 }
 
 /*
