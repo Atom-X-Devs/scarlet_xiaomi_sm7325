@@ -820,9 +820,10 @@ void f2fs_record_iostat(struct f2fs_sb_info *sbi)
 				msecs_to_jiffies(sbi->iostat_period_ms);
 
 	for (i = 0; i < NR_IO_TYPE; i++) {
-		iostat_diff[i] = sbi->rw_iostat[i] -
-				sbi->prev_rw_iostat[i];
-		sbi->prev_rw_iostat[i] = sbi->rw_iostat[i];
+		iostat_diff[i] = READ_ONCE(sbi->rw_iostat[i]) -
+				READ_ONCE(sbi->prev_rw_iostat[i]);
+		WRITE_ONCE(sbi->prev_rw_iostat[i],
+				READ_ONCE(sbi->rw_iostat[i]));
 	}
 	spin_unlock(&sbi->iostat_lock);
 
