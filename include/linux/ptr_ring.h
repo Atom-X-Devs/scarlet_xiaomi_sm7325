@@ -193,7 +193,7 @@ static inline void *__ptr_ring_peek(struct ptr_ring *r)
 static inline bool __ptr_ring_empty(struct ptr_ring *r)
 {
 	if (likely(r->size))
-		return !r->queue[READ_ONCE(r->consumer_head)];
+		return !READ_ONCE(r->queue[READ_ONCE(r->consumer_head)]);
 	return true;
 }
 
