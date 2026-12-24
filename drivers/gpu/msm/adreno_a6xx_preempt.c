@@ -58,8 +58,8 @@ static void _update_wptr(struct adreno_device *adreno_dev, bool reset_timer,
 	}
 
 	if (reset_timer)
-		rb->dispatch_q.expires = jiffies +
-			msecs_to_jiffies(adreno_drawobj_timeout);
+		WRITE_ONCE(rb->dispatch_q.expires, jiffies +
+			msecs_to_jiffies(adreno_drawobj_timeout));
 
 	spin_unlock_irqrestore(&rb->preempt_lock, flags);
 
@@ -160,7 +160,7 @@ static void _a6xx_preemption_done(struct adreno_device *adreno_dev)
 
 	/* Update the dispatcher timer for the new command queue */
 	mod_timer(&adreno_dev->dispatcher.timer,
-		adreno_dev->cur_rb->dispatch_q.expires);
+		READ_ONCE(adreno_dev->cur_rb->dispatch_q.expires));
 
 	/* Clear the preempt state */
 	adreno_set_preempt_state(adreno_dev, ADRENO_PREEMPT_NONE);
@@ -271,7 +271,7 @@ void a6xx_preemption_trigger(struct adreno_device *adreno_dev, bool atomic)
 			_update_wptr(adreno_dev, false, atomic);
 
 			mod_timer(&adreno_dev->dispatcher.timer,
-				adreno_dev->cur_rb->dispatch_q.expires);
+				READ_ONCE(adreno_dev->cur_rb->dispatch_q.expires));
 		}
 
 		adreno_set_preempt_state(adreno_dev, ADRENO_PREEMPT_NONE);
@@ -477,7 +477,7 @@ void a6xx_preemption_callback(struct adreno_device *adreno_dev, int bit)
 
 	/* Update the dispatcher timer for the new command queue */
 	mod_timer(&adreno_dev->dispatcher.timer,
-		adreno_dev->cur_rb->dispatch_q.expires);
+		READ_ONCE(adreno_dev->cur_rb->dispatch_q.expires));
 
 	adreno_set_preempt_state(adreno_dev, ADRENO_PREEMPT_NONE);
 

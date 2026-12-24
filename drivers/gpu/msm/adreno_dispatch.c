@@ -666,8 +666,8 @@ static int sendcmd(struct adreno_device *adreno_dev,
 	 */
 
 	if (atomic_read(&dispatch_q->inflight) == 1)
-		dispatch_q->expires = jiffies +
-			msecs_to_jiffies(adreno_drawobj_timeout);
+		WRITE_ONCE(dispatch_q->expires, jiffies +
+			msecs_to_jiffies(adreno_drawobj_timeout));
 
 	msm_perf_events_update(MSM_PERF_GFX, MSM_PERF_SUBMIT,
 			       pid_nr(context->proc_priv->pid),
@@ -690,7 +690,7 @@ static int sendcmd(struct adreno_device *adreno_dev,
 	 */
 	if (adreno_in_preempt_state(adreno_dev, ADRENO_PREEMPT_NONE)) {
 		if (drawqueue_is_current(dispatch_q))
-			mod_timer(&dispatcher->timer, dispatch_q->expires);
+			mod_timer(&dispatcher->timer, READ_ONCE(dispatch_q->expires));
 	}
 
 
@@ -943,7 +943,7 @@ static void _dispatcher_update_timers(struct adreno_device *adreno_dev)
 			DRAWQUEUE(READ_ONCE(adreno_dev->cur_rb));
 
 		if (!adreno_drawqueue_is_empty(drawqueue))
-			mod_timer(&dispatcher->timer, drawqueue->expires);
+			mod_timer(&dispatcher->timer, READ_ONCE(drawqueue->expires));
 	}
 }
 
@@ -2376,7 +2376,7 @@ static void _adreno_dispatch_check_timeout(struct adreno_device *adreno_dev,
 			DRAWOBJ(drawqueue->cmd_q[drawqueue->head]);
 
 	/* Don't timeout if the timer hasn't expired yet (duh) */
-	if (time_is_after_jiffies(drawqueue->expires))
+	if (time_is_after_jiffies(READ_ONCE(drawqueue->expires)))
 		return;
 
 	/* Don't timeout if the IB timeout is disabled globally */
@@ -2396,7 +2396,8 @@ static void _adreno_dispatch_check_timeout(struct adreno_device *adreno_dev,
 	 * This makes sure dispatcher doesn't run endlessly in cases where
 	 * we couldn't run recovery
 	 */
-	drawqueue->expires = jiffies + msecs_to_jiffies(adreno_drawobj_timeout);
+	WRITE_ONCE(drawqueue->expires,
+		jiffies + msecs_to_jiffies(adreno_drawobj_timeout));
 }
 
 static int adreno_dispatch_process_drawqueue(struct adreno_device *adreno_dev,
@@ -2418,8 +2419,8 @@ static int adreno_dispatch_process_drawqueue(struct adreno_device *adreno_dev,
 	 */
 
 	if (count) {
-		drawqueue->expires = jiffies +
-			msecs_to_jiffies(adreno_drawobj_timeout);
+		WRITE_ONCE(drawqueue->expires, jiffies +
+			msecs_to_jiffies(adreno_drawobj_timeout));
 		return count;
 	}
 
