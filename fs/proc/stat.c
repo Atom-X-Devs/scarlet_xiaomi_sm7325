@@ -13,6 +13,7 @@
 #include <linux/irqnr.h>
 #include <linux/sched/cputime.h>
 #include <linux/tick.h>
+#include <linux/compiler.h>
 
 #ifndef arch_irq_stat_cpu
 #define arch_irq_stat_cpu(cpu) 0
@@ -27,7 +28,7 @@ static u64 get_idle_time(struct kernel_cpustat *kcs, int cpu)
 {
 	u64 idle;
 
-	idle = kcs->cpustat[CPUTIME_IDLE];
+	idle = data_race(kcs->cpustat[CPUTIME_IDLE]);
 	if (cpu_online(cpu) && !nr_iowait_cpu(cpu))
 		idle += arch_idle_time(cpu);
 	return idle;
@@ -37,7 +38,7 @@ static u64 get_iowait_time(struct kernel_cpustat *kcs, int cpu)
 {
 	u64 iowait;
 
-	iowait = kcs->cpustat[CPUTIME_IOWAIT];
+	iowait = data_race(kcs->cpustat[CPUTIME_IOWAIT]);
 	if (cpu_online(cpu) && nr_iowait_cpu(cpu))
 		iowait += arch_idle_time(cpu);
 	return iowait;
@@ -54,7 +55,7 @@ static u64 get_idle_time(struct kernel_cpustat *kcs, int cpu)
 
 	if (idle_usecs == -1ULL)
 		/* !NO_HZ or cpu offline so we can rely on cpustat.idle */
-		idle = kcs->cpustat[CPUTIME_IDLE];
+		idle = data_race(kcs->cpustat[CPUTIME_IDLE]);
 	else
 		idle = idle_usecs * NSEC_PER_USEC;
 
@@ -70,7 +71,7 @@ static u64 get_iowait_time(struct kernel_cpustat *kcs, int cpu)
 
 	if (iowait_usecs == -1ULL)
 		/* !NO_HZ or cpu offline so we can rely on cpustat.iowait */
-		iowait = kcs->cpustat[CPUTIME_IOWAIT];
+		iowait = data_race(kcs->cpustat[CPUTIME_IOWAIT]);
 	else
 		iowait = iowait_usecs * NSEC_PER_USEC;
 
@@ -122,21 +123,21 @@ static int show_stat(struct seq_file *p, void *v)
 	for_each_possible_cpu(i) {
 		struct kernel_cpustat *kcs = &kcpustat_cpu(i);
 
-		user += kcs->cpustat[CPUTIME_USER];
-		nice += kcs->cpustat[CPUTIME_NICE];
-		system += kcs->cpustat[CPUTIME_SYSTEM];
+		user += data_race(kcs->cpustat[CPUTIME_USER]);
+		nice += data_race(kcs->cpustat[CPUTIME_NICE]);
+		system += data_race(kcs->cpustat[CPUTIME_SYSTEM]);
 		idle += get_idle_time(kcs, i);
 		iowait += get_iowait_time(kcs, i);
-		irq += kcs->cpustat[CPUTIME_IRQ];
-		softirq += kcs->cpustat[CPUTIME_SOFTIRQ];
-		steal += kcs->cpustat[CPUTIME_STEAL];
-		guest += kcs->cpustat[CPUTIME_GUEST];
-		guest_nice += kcs->cpustat[CPUTIME_GUEST_NICE];
-		sum += kstat_cpu_irqs_sum(i);
-		sum += arch_irq_stat_cpu(i);
+		irq += data_race(kcs->cpustat[CPUTIME_IRQ]);
+		softirq += data_race(kcs->cpustat[CPUTIME_SOFTIRQ]);
+		steal += data_race(kcs->cpustat[CPUTIME_STEAL]);
+		guest += data_race(kcs->cpustat[CPUTIME_GUEST]);
+		guest_nice += data_race(kcs->cpustat[CPUTIME_GUEST_NICE]);
+		sum += data_race(kstat_cpu_irqs_sum(i));
+		sum += data_race(arch_irq_stat_cpu(i));
 
 		for (j = 0; j < NR_SOFTIRQS; j++) {
-			unsigned int softirq_stat = kstat_softirqs_cpu(j, i);
+			unsigned int softirq_stat = data_race(kstat_softirqs_cpu(j, i));
 
 			per_softirq_sums[j] += softirq_stat;
 			sum_softirq += softirq_stat;
@@ -160,16 +161,16 @@ static int show_stat(struct seq_file *p, void *v)
 		struct kernel_cpustat *kcs = &kcpustat_cpu(i);
 
 		/* Copy values here to work around gcc-2.95.3, gcc-2.96 */
-		user = kcs->cpustat[CPUTIME_USER];
-		nice = kcs->cpustat[CPUTIME_NICE];
-		system = kcs->cpustat[CPUTIME_SYSTEM];
+		user = data_race(kcs->cpustat[CPUTIME_USER]);
+		nice = data_race(kcs->cpustat[CPUTIME_NICE]);
+		system = data_race(kcs->cpustat[CPUTIME_SYSTEM]);
 		idle = get_idle_time(kcs, i);
 		iowait = get_iowait_time(kcs, i);
-		irq = kcs->cpustat[CPUTIME_IRQ];
-		softirq = kcs->cpustat[CPUTIME_SOFTIRQ];
-		steal = kcs->cpustat[CPUTIME_STEAL];
-		guest = kcs->cpustat[CPUTIME_GUEST];
-		guest_nice = kcs->cpustat[CPUTIME_GUEST_NICE];
+		irq = data_race(kcs->cpustat[CPUTIME_IRQ]);
+		softirq = data_race(kcs->cpustat[CPUTIME_SOFTIRQ]);
+		steal = data_race(kcs->cpustat[CPUTIME_STEAL]);
+		guest = data_race(kcs->cpustat[CPUTIME_GUEST]);
+		guest_nice = data_race(kcs->cpustat[CPUTIME_GUEST_NICE]);
 		seq_printf(p, "cpu%d", i);
 		seq_put_decimal_ull(p, " ", nsec_to_clock_t(user));
 		seq_put_decimal_ull(p, " ", nsec_to_clock_t(nice));
