@@ -2080,7 +2080,7 @@ QDF_STATUS hdd_rx_deliver_to_stack(struct hdd_adapter *adapter,
 	int netif_status;
 
 	data_race(adapter->hdd_stats.tx_rx_stats.rx_non_aggregated++);
-	hdd_ctx->no_rx_offload_pkt_cnt++;
+	atomic64_inc(&hdd_ctx->no_rx_offload_pkt_cnt);
 	netif_status = netif_rx_ni(skb);
 
 	if (netif_status == NET_RX_SUCCESS)
@@ -2174,7 +2174,7 @@ QDF_STATUS hdd_rx_deliver_to_stack(struct hdd_adapter *adapter,
 
 	/* Account for GRO/LRO ineligible packets, mostly UDP */
 	if (qdf_nbuf_get_gso_segs(skb) == 0)
-		hdd_ctx->no_rx_offload_pkt_cnt++;
+		atomic64_inc(&hdd_ctx->no_rx_offload_pkt_cnt);
 
 	if (qdf_likely((hdd_ctx->enable_dp_rx_threads ||
 		        hdd_ctx->enable_rxthread) &&
@@ -2233,7 +2233,7 @@ QDF_STATUS hdd_rx_deliver_to_stack(struct hdd_adapter *adapter,
 
 	/* Account for GRO/LRO ineligible packets, mostly UDP */
 	if (qdf_nbuf_get_gso_segs(skb) == 0)
-		hdd_ctx->no_rx_offload_pkt_cnt++;
+		atomic64_inc(&hdd_ctx->no_rx_offload_pkt_cnt);
 
 	if (qdf_likely((hdd_ctx->enable_dp_rx_threads ||
 		        hdd_ctx->enable_rxthread) &&
