@@ -132,12 +132,12 @@ int freeze_processes(void)
 	/* Make sure this task doesn't get frozen */
 	current->flags |= PF_SUSPEND_TASK;
 
-	if (!pm_freezing)
+	if (!READ_ONCE(pm_freezing))
 		atomic_inc(&system_freezing_cnt);
 
 	pm_wakeup_clear(0);
 	pr_debug("Freezing user space processes ... ");
-	pm_freezing = true;
+	WRITE_ONCE(pm_freezing, true);
 	error = try_to_freeze_tasks(true);
 	if (!error) {
 		__usermodehelper_set_disable_depth(UMH_DISABLED);
@@ -174,7 +174,7 @@ int freeze_kernel_threads(void)
 
 	pr_debug("Freezing remaining freezable tasks ... ");
 
-	pm_nosig_freezing = true;
+	WRITE_ONCE(pm_nosig_freezing, true);
 	error = try_to_freeze_tasks(false);
 	if (!error)
 		pr_debug("done.");
@@ -193,10 +193,10 @@ void thaw_processes(void)
 	struct task_struct *curr = current;
 
 	trace_suspend_resume(TPS("thaw_processes"), 0, true);
-	if (pm_freezing)
+	if (READ_ONCE(pm_freezing))
 		atomic_dec(&system_freezing_cnt);
-	pm_freezing = false;
-	pm_nosig_freezing = false;
+	WRITE_ONCE(pm_freezing, false);
+	WRITE_ONCE(pm_nosig_freezing, false);
 
 	oom_killer_enable();
 
@@ -229,7 +229,7 @@ void thaw_kernel_threads(void)
 {
 	struct task_struct *g, *p;
 
-	pm_nosig_freezing = false;
+	WRITE_ONCE(pm_nosig_freezing, false);
 	pr_debug("Restarting kernel threads ... ");
 
 	thaw_workqueues();
