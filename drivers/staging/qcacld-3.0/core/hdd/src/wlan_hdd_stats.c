@@ -7108,7 +7108,7 @@ void wlan_hdd_display_txrx_stats(struct hdd_context *ctx)
 			  total_rx_refused, stats->rx_aggregated,
 			  stats->rx_gro_dropped, stats->rx_non_aggregated,
 			  stats->rx_gro_flush_skip,
-			  stats->rx_gro_low_tput_flush,
+			  qdf_atomic_read(&stats->rx_gro_low_tput_flush),
 			  qdf_atomic_read(&ctx->disable_rx_ol_in_concurrency),
 			  qdf_atomic_read(&ctx->disable_rx_ol_in_low_tput));
 	}

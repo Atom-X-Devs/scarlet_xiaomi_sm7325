@@ -576,7 +576,7 @@ struct hdd_tx_rx_stats {
 	__u32 rx_gro_dropped;
 	__u32 rx_non_aggregated;
 	__u32 rx_gro_flush_skip;
-	__u32 rx_gro_low_tput_flush;
+	qdf_atomic_t rx_gro_low_tput_flush;
 
 	/* txflow stats */
 	bool     is_txflow_paused;
