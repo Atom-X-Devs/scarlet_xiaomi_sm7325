@@ -1625,8 +1625,8 @@ static QDF_STATUS hdd_gro_rx_bh_disable(struct hdd_adapter *adapter,
 	if (hdd_get_current_throughput_level(hdd_ctx) == PLD_BUS_WIDTH_IDLE ||
 	    !rx_aggregation || gro_disallowed) {
 		if (HDD_IS_EXTRA_GRO_FLUSH_NECESSARY(gro_ret)) {
-			adapter->hdd_stats.tx_rx_stats.
-					rx_gro_low_tput_flush++;
+			qdf_atomic_inc(&adapter->hdd_stats.tx_rx_stats.
+				       rx_gro_low_tput_flush);
 			dp_rx_napi_gro_flush(napi_to_use,
 					     DP_RX_GRO_NORMAL_FLUSH);
 		}
@@ -1673,7 +1673,8 @@ static QDF_STATUS hdd_gro_rx_bh_disable(struct hdd_adapter *adapter,
 
 	if (hdd_get_current_throughput_level(hdd_ctx) == PLD_BUS_WIDTH_IDLE) {
 		if (HDD_IS_EXTRA_GRO_FLUSH_NECESSARY(gro_ret)) {
-			adapter->hdd_stats.tx_rx_stats.rx_gro_low_tput_flush++;
+			qdf_atomic_inc(&adapter->hdd_stats.tx_rx_stats.
+				       rx_gro_low_tput_flush);
 			dp_rx_napi_gro_flush(napi_to_use,
 					     DP_RX_GRO_NORMAL_FLUSH);
 		}
