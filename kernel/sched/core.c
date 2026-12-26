@@ -2272,7 +2272,7 @@ unsigned long wait_task_inactive(struct task_struct *p, unsigned int match_state
 		queued = task_on_rq_queued(p);
 		ncsw = 0;
 		if (!match_state || READ_ONCE(p->__state) == match_state)
-			ncsw = p->nvcsw | LONG_MIN; /* sets MSB */
+			ncsw = READ_ONCE(p->nvcsw) | LONG_MIN; /* sets MSB */
 		task_rq_unlock(rq, p, &rf);
 
 		/*
@@ -6298,7 +6298,7 @@ picked:
 		 * - switch_to() for arm64 (weakly-ordered, spin_unlock
 		 *   is a RELEASE barrier),
 		 */
-		++*switch_count;
+		WRITE_ONCE(*switch_count, READ_ONCE(*switch_count) + 1);
 
 		migrate_disable_switch(rq, prev);
 		psi_sched_switch(prev, next, !task_on_rq_queued(prev) ||

@@ -87,7 +87,7 @@ static struct notifier_block panic_block = {
 
 static void check_hung_task(struct task_struct *t, unsigned long timeout)
 {
-	unsigned long switch_count = t->nvcsw + t->nivcsw;
+	unsigned long switch_count = READ_ONCE(t->nvcsw) + READ_ONCE(t->nivcsw);
 
 	/*
 	 * Ensure the task is not frozen.

@@ -367,7 +367,7 @@ print_task(struct seq_file *m, struct rq *rq, struct task_struct *p)
 		p->se.custom_slice ? 'S' : ' ',
 		SPLIT_NS(p->se.slice),
 		SPLIT_NS(p->se.sum_exec_runtime),
-		(long long)(p->nvcsw + p->nivcsw),
+		(long long)(READ_ONCE(p->nvcsw) + READ_ONCE(p->nivcsw)),
 		p->prio);
 
 	SEQ_printf(m, "%9lld.%06ld %9lld.%06ld %9lld.%06ld %9lld.%06ld",
@@ -819,7 +819,7 @@ void proc_sched_show_task(struct task_struct *p, struct pid_namespace *ns,
 	PN(se.vruntime);
 	PN(se.sum_exec_runtime);
 
-	nr_switches = p->nvcsw + p->nivcsw;
+	nr_switches = READ_ONCE(p->nvcsw) + READ_ONCE(p->nivcsw);
 
 	P(se.nr_migrations);
 
@@ -878,8 +878,8 @@ void proc_sched_show_task(struct task_struct *p, struct pid_namespace *ns,
 	}
 
 	__P(nr_switches);
-	__PS("nr_voluntary_switches", p->nvcsw);
-	__PS("nr_involuntary_switches", p->nivcsw);
+	__PS("nr_voluntary_switches", READ_ONCE(p->nvcsw));
+	__PS("nr_involuntary_switches", READ_ONCE(p->nivcsw));
 
 	P(se.load.weight);
 #ifdef CONFIG_SMP

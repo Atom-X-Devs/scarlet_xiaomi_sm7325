@@ -187,8 +187,8 @@ static void fill_stats(struct user_namespace *user_ns,
 
 	/* fill in basic acct fields */
 	stats->version = TASKSTATS_VERSION;
-	stats->nvcsw = tsk->nvcsw;
-	stats->nivcsw = tsk->nivcsw;
+	stats->nvcsw = READ_ONCE(tsk->nvcsw);
+	stats->nivcsw = READ_ONCE(tsk->nivcsw);
 	bacct_add_tsk(user_ns, pid_ns, stats, tsk);
 
 	/* fill in extended acct fields */
@@ -253,8 +253,8 @@ static int fill_stats_for_tgid(pid_t tgid, struct taskstats *stats)
 		stats->ac_utime += div_u64(utime, NSEC_PER_USEC);
 		stats->ac_stime += div_u64(stime, NSEC_PER_USEC);
 
-		stats->nvcsw += tsk->nvcsw;
-		stats->nivcsw += tsk->nivcsw;
+		stats->nvcsw += READ_ONCE(tsk->nvcsw);
+		stats->nivcsw += READ_ONCE(tsk->nivcsw);
 	} while_each_thread(first, tsk);
 
 	unlock_task_sighand(first, &flags);

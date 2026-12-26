@@ -304,7 +304,8 @@ mISDNStackd(void *data)
 	       dev_name(&st->dev->dev), utime, stime);
 	printk(KERN_DEBUG
 	       "mISDNStackd daemon for %s nvcsw(%ld) nivcsw(%ld)\n",
-	       dev_name(&st->dev->dev), st->thread->nvcsw, st->thread->nivcsw);
+	       dev_name(&st->dev->dev), READ_ONCE(st->thread->nvcsw),
+	       READ_ONCE(st->thread->nivcsw));
 	printk(KERN_DEBUG "mISDNStackd daemon for %s killed now\n",
 	       dev_name(&st->dev->dev));
 #endif

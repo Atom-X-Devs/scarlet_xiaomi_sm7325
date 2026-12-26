@@ -1719,8 +1719,8 @@ SYSCALL_DEFINE2(setrlimit, unsigned int, resource, struct rlimit __user *, rlim)
 
 static void accumulate_thread_rusage(struct task_struct *t, struct rusage *r)
 {
-	r->ru_nvcsw += t->nvcsw;
-	r->ru_nivcsw += t->nivcsw;
+	r->ru_nvcsw += READ_ONCE(t->nvcsw);
+	r->ru_nivcsw += READ_ONCE(t->nivcsw);
 	r->ru_minflt += t->min_flt;
 	r->ru_majflt += t->maj_flt;
 	r->ru_inblock += task_io_get_inblock(t);

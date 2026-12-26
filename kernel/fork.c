@@ -1481,9 +1481,10 @@ static int copy_mm(unsigned long clone_flags, struct task_struct *tsk)
 	int retval;
 
 	tsk->min_flt = tsk->maj_flt = 0;
-	tsk->nvcsw = tsk->nivcsw = 0;
+	WRITE_ONCE(tsk->nvcsw, 0);
+	WRITE_ONCE(tsk->nivcsw, 0);
 #ifdef CONFIG_DETECT_HUNG_TASK
-	tsk->last_switch_count = tsk->nvcsw + tsk->nivcsw;
+	tsk->last_switch_count = 0;
 	tsk->last_switch_time = 0;
 #endif
 

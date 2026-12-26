@@ -196,8 +196,8 @@ static void __exit_signal(struct task_struct *tsk)
 	sig->gtime += task_gtime(tsk);
 	sig->min_flt += tsk->min_flt;
 	sig->maj_flt += tsk->maj_flt;
-	sig->nvcsw += tsk->nvcsw;
-	sig->nivcsw += tsk->nivcsw;
+	sig->nvcsw += READ_ONCE(tsk->nvcsw);
+	sig->nivcsw += READ_ONCE(tsk->nivcsw);
 	sig->inblock += task_io_get_inblock(tsk);
 	sig->oublock += task_io_get_oublock(tsk);
 	task_io_accounting_add(&sig->ioac, &tsk->ioac);
@@ -1191,9 +1191,9 @@ static int wait_task_zombie(struct wait_opts *wo, struct task_struct *p)
 		psig->cmaj_flt +=
 			p->maj_flt + sig->maj_flt + sig->cmaj_flt;
 		psig->cnvcsw +=
-			p->nvcsw + sig->nvcsw + sig->cnvcsw;
+			READ_ONCE(p->nvcsw) + sig->nvcsw + sig->cnvcsw;
 		psig->cnivcsw +=
-			p->nivcsw + sig->nivcsw + sig->cnivcsw;
+			READ_ONCE(p->nivcsw) + sig->nivcsw + sig->cnivcsw;
 		psig->cinblock +=
 			task_io_get_inblock(p) +
 			sig->inblock + sig->cinblock;

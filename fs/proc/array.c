@@ -377,8 +377,10 @@ static inline void task_seccomp(struct seq_file *m, struct task_struct *p)
 static inline void task_context_switch_counts(struct seq_file *m,
 						struct task_struct *p)
 {
-	seq_put_decimal_ull(m, "voluntary_ctxt_switches:\t", p->nvcsw);
-	seq_put_decimal_ull(m, "\nnonvoluntary_ctxt_switches:\t", p->nivcsw);
+	seq_put_decimal_ull(m, "voluntary_ctxt_switches:\t",
+			    READ_ONCE(p->nvcsw));
+	seq_put_decimal_ull(m, "\nnonvoluntary_ctxt_switches:\t",
+			    READ_ONCE(p->nivcsw));
 	seq_putc(m, '\n');
 }
 
