@@ -32,12 +32,21 @@
     - LZ4 homepage : http://www.lz4.org
     - LZ4 source repository : https://github.com/lz4/lz4
 */
+/* --- Dependencies --- */
+#include <linux/compiler.h>
+#include <linux/export.h>
+#include <linux/string.h>
+
+#define LZ4_FORCE_INLINE static inline __attribute__((always_inline))
+
 #if defined(__cplusplus)
 extern "C" {
 #endif
 
 #ifndef LZ4_H_2983827168210
 #define LZ4_H_2983827168210
+
+#include "lz4armv8/lz4accel.h"
 
 /**
   Introduction
@@ -68,14 +77,6 @@ extern "C" {
   Frame format is delivered through a companion API, declared in lz4frame.h.
   The `lz4` CLI can only manage frames.
 */
-
-#include <linux/compiler.h>
-#include <linux/export.h>
-#include <linux/string.h>
-
-#include "lz4armv8/lz4accel.h"
-
-#define LZ4_FORCE_INLINE static inline __attribute__((always_inline))
 
 /*^***************************************************************
 *  Export parameters
@@ -127,9 +128,11 @@ extern "C" {
  *  - LZ4_FREESTANDING is a compile-time switch.
  *  - It requires the following macros to be defined:
  *    LZ4_memcpy, LZ4_memmove, LZ4_memset.
- *  - It only enables LZ4/HC functions which don't use heap.
- *    All LZ4F_* functions are not supported.
- *  - See tests/compat/freestanding.c to check its basic setup.
+ *  - It implies LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION (see lz4.c) : there is no default allocator.
+ *    Functions which allocate employ the user's allocator (LZ4_USER_MEMORY_FUNCTIONS,
+ *    or LZ4F_CustomMem for LZ4F_* functions), and fail without it.
+ *  - See tests/compat/freestanding.c to check its basic setup,
+ *    and tests/compat/freestanding_frame.c for a frame decoder.
  */
 #if defined(LZ4_FREESTANDING) && (LZ4_FREESTANDING == 1)
 #define LZ4_HEAPMODE 0
@@ -148,10 +151,54 @@ extern "C" {
 #define LZ4_FREESTANDING 0
 #endif
 
+/*! Deprecation warnings
+ *
+ *  Deprecated functions make the compiler generate a warning when invoked.
+ *  This is meant to invite users to update their source code.
+ *  Should deprecation warnings be a problem, it is generally possible to disable them,
+ *  typically with -Wno-deprecated-declarations for gcc
+ *  or _CRT_SECURE_NO_WARNINGS in Visual.
+ *
+ *  Another method is to define LZ4_DISABLE_DEPRECATE_WARNINGS
+ *  before including the header file.
+ */
+#ifdef LZ4_DISABLE_DEPRECATE_WARNINGS
+#define LZ4_DEPRECATED(message) /* disable deprecation warnings */
+#else
+#if defined(__cplusplus) && (__cplusplus >= 201402) /* C++14 or greater */
+#define LZ4_DEPRECATED(message) [[deprecated(message)]]
+#elif defined(_MSC_VER)
+#define LZ4_DEPRECATED(message) __declspec(deprecated(message))
+#elif defined(__clang__) ||                                                    \
+	(defined(__GNUC__) && (__GNUC__ * 10 + __GNUC_MINOR__ >= 45))
+#define LZ4_DEPRECATED(message) __attribute__((deprecated(message)))
+#elif defined(__GNUC__) && (__GNUC__ * 10 + __GNUC_MINOR__ >= 31)
+#define LZ4_DEPRECATED(message) __attribute__((deprecated))
+#else
+#pragma message(                                                               \
+	"WARNING: LZ4_DEPRECATED needs custom implementation for this compiler")
+#define LZ4_DEPRECATED(message) /* disabled */
+#endif
+#endif /* LZ4_DISABLE_DEPRECATE_WARNINGS */
+
+/*! LZ4_NOALLOC_WARNING :
+ *  precedes functions which allocate memory by themselves.
+ *  Without allocator (LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION, see lz4.c), they always fail :
+ *  invoking them generates a deprecation warning.
+ */
+#if defined(LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION) &&              \
+	!defined(LZ4_USER_MEMORY_FUNCTIONS)
+#define LZ4_NOALLOC_WARNING                                                    \
+	LZ4_DEPRECATED(                                                        \
+		"always fails : LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION without LZ4_USER_MEMORY_FUNCTIONS")
+#else
+#define LZ4_NOALLOC_WARNING
+#endif
+
 /*------   Version   ------*/
 #define LZ4_VERSION_MAJOR 1 /* for breaking interface changes  */
-#define LZ4_VERSION_MINOR 11 /* for new (non-breaking) interface capabilities */
-#define LZ4_VERSION_RELEASE 1 /* for tweaks, bug-fixes, or development */
+#define LZ4_VERSION_MINOR 12 /* for new (non-breaking) interface capabilities */
+#define LZ4_VERSION_RELEASE 0 /* for tweaks, bug-fixes, or development */
 
 #define LZ4_VERSION_NUMBER                                                     \
 	(LZ4_VERSION_MAJOR * 100 * 100 + LZ4_VERSION_MINOR * 100 +             \
@@ -196,12 +243,16 @@ LZ4LIB_API const char *LZ4_versionString(
 #error "LZ4_MEMORY_USAGE is too large !"
 #endif
 
-/*! LZ4_ACCELERATION_DEFAULT, LZ4_ACCELERATION_MAX :
- *  "acceleration" values <= 0 are replaced by LZ4_ACCELERATION_DEFAULT.
- *  Values > LZ4_ACCELERATION_MAX are replaced by LZ4_ACCELERATION_MAX :
- *  higher values make no difference (fix #876).
+/*
+ * LZ4_ACCELERATION_DEFAULT :
+ * Select "acceleration" for LZ4_compress_fast() when parameter value <= 0
  */
 #define LZ4_ACCELERATION_DEFAULT 1
+/*
+ * LZ4_ACCELERATION_MAX :
+ * Any "acceleration" value higher than this threshold
+ * get treated as LZ4_ACCELERATION_MAX instead (fix #876)
+ */
 #define LZ4_ACCELERATION_MAX 65537
 
 /*-************************************
@@ -313,6 +364,9 @@ LZ4LIB_API int LZ4_compress_fast_extState(void *state, const char *src,
  *        the receiving decompression function should provide
  *        a dstCapacity which is > decompressedSize, by at least 1 byte.
  *        See https://github.com/lz4/lz4/issues/859 for details
+ *
+ * Note 3 : 32-bit only : when 'dst' lies less than LZ4_compressBound(*srcSizePtr) bytes
+ *          below the end of the address space, less input may be read.
  */
 LZ4LIB_API int LZ4_compress_destSize(const char *src, char *dst,
 				     int *srcSizePtr, int targetDstSize);
@@ -375,10 +429,8 @@ typedef union LZ4_stream_u LZ4_stream_t; /* incomplete type (defined later) */
 */
 #if !defined(                                                                  \
 	RC_INVOKED) /* https://docs.microsoft.com/en-us/windows/win32/menurc/predefined-macros */
-#if !defined(LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION)
-LZ4LIB_API LZ4_stream_t *LZ4_createStream(void);
+LZ4_NOALLOC_WARNING LZ4LIB_API LZ4_stream_t *LZ4_createStream(void);
 LZ4LIB_API int LZ4_freeStream(LZ4_stream_t *streamPtr);
-#endif /* !defined(LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION) */
 #endif
 
 /*! LZ4_resetStream_fast() : v1.9.0+
@@ -453,7 +505,7 @@ LZ4LIB_API int LZ4_loadDictSlow(LZ4_stream_t *streamPtr, const char *dictionary,
  *  The dictionary will only remain attached to the working stream through the
  *  first compression call, at the end of which it is cleared.
  * @dictionaryStream stream (and source buffer) must remain in-place / accessible / unchanged
- *  through the completion of the compression session.
+ *  through the completion of the compression session, and must not alias @workingStream.
  *
  *  Note: there is no equivalent LZ4_attach_*() method on the decompression side
  *  because there is no initialization cost, hence no need to share the cost across multiple sessions.
@@ -514,10 +566,8 @@ typedef union LZ4_streamDecode_u LZ4_streamDecode_t; /* tracking context */
  */
 #if !defined(                                                                  \
 	RC_INVOKED) /* https://docs.microsoft.com/en-us/windows/win32/menurc/predefined-macros */
-#if !defined(LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION)
-LZ4LIB_API LZ4_streamDecode_t *LZ4_createStreamDecode(void);
+LZ4_NOALLOC_WARNING LZ4LIB_API LZ4_streamDecode_t *LZ4_createStreamDecode(void);
 LZ4LIB_API int LZ4_freeStreamDecode(LZ4_streamDecode_t *LZ4_stream);
-#endif /* !defined(LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION) */
 #endif
 
 /*! LZ4_setStreamDecode() :
@@ -589,16 +639,6 @@ LZ4_decompress_safe_continue(LZ4_streamDecode_t *LZ4_streamDecode,
 			     const char *src, char *dst, int srcSize,
 			     int dstCapacity);
 
-LZ4LIB_API ssize_t LZ4_arm64_decompress_safe_partial(const void *source,
-						     void *dest,
-						     size_t inputSize,
-						     size_t outputSize,
-						     bool dip);
-
-LZ4LIB_API ssize_t LZ4_arm64_decompress_safe(const void *source, void *dest,
-					     size_t inputSize,
-					     size_t outputSize, bool dip);
-
 /*! LZ4_decompress_safe_usingDict() :
  *  Works the same as
  *  a combination of LZ4_setStreamDecode() followed by LZ4_decompress_safe_continue()
@@ -621,6 +661,16 @@ LZ4LIB_API int LZ4_decompress_safe_usingDict(const char *src, char *dst,
 LZ4LIB_API int LZ4_decompress_safe_partial_usingDict(
 	const char *src, char *dst, int compressedSize, int targetOutputSize,
 	int maxOutputSize, const char *dictStart, int dictSize);
+
+LZ4LIB_API ssize_t LZ4_arm64_decompress_safe_partial(const void *source,
+						     void *dest,
+						     size_t inputSize,
+						     size_t outputSize,
+						     bool dip);
+
+LZ4LIB_API ssize_t LZ4_arm64_decompress_safe(const void *source, void *dest,
+					     size_t inputSize,
+					     size_t outputSize, bool dip);
 
 #endif /* LZ4_H_2983827168210 */
 
@@ -678,9 +728,29 @@ LZ4_compress_fast_extState_fastReset(void *state, const char *src, char *dst,
  *  Same as LZ4_compress_destSize(), but using an externally allocated state.
  *  Also: exposes @acceleration
  */
-int LZ4_compress_destSize_extState(void *state, const char *src, char *dst,
-				   int *srcSizePtr, int targetDstSize,
-				   int acceleration);
+LZ4LIB_STATIC_API int LZ4_compress_destSize_extState(void *state,
+						     const char *src, char *dst,
+						     int *srcSizePtr,
+						     int targetDstSize,
+						     int acceleration);
+
+/*! LZ4_decompress_incomplete() : v1.12.0+ (experimental)
+ *  Decompresses the beginning of a block, while the rest is not available yet :
+ *  `*srcSizePtr` bytes at `src`, into `dst` of size `dstCapacity`.
+ *  Decoding stops before the first sequence it can't decode : not entirely within input,
+ *  not fitting into `dstCapacity`, or invalid (left to the regular decoder, which reports the error).
+ *  The block's last literals are never decoded, even when input contains the whole block :
+ *  decoding resumes from the updated `*srcSizePtr` (this function again, then a regular decoder),
+ *  with history extended by the decoded bytes (see LZ4_decompress_safe_continue()).
+ *  `dictStart`, `dictSize` : history, as for LZ4_decompress_safe_usingDict() (can be NULL, 0).
+ * @return : the number of bytes decoded into `dst` (0 : more input is needed),
+ *           `*srcSizePtr` being updated to the size of their compressed sequences ;
+ *           or -1 (invalid parameters).
+ *  Note : bytes of `dst` beyond the decoded size can be modified.
+ */
+LZ4LIB_STATIC_API int
+LZ4_decompress_incomplete(const char *src, char *dst, int *srcSizePtr,
+			  int dstCapacity, const char *dictStart, int dictSize);
 
 /*! In-place compression and decompression
  *
@@ -705,6 +775,9 @@ int LZ4_compress_destSize_extState(void *state, const char *src, char *dst,
  * Otherwise, it means compression actually expanded data,
  * and it would be more efficient to store such data with a flag indicating it's not compressed.
  * This can happen when data is not compressible (already compressed, or encrypted).
+ *
+ * On malformed input, accesses stay within buffer bounds (no OOB),
+ * though output may overlap unread input inside the buffer (e.g. overlapping memcpy).
  *
  * For in-place compression, margin is larger, as it must be able to cope with both
  * history preservation, requiring input data to remain unmodified up to LZ4_DISTANCE_MAX,
@@ -733,8 +806,10 @@ int LZ4_compress_destSize_extState(void *state, const char *src, char *dst,
  * so it's possible to reduce memory requirements by playing with them.
  */
 
+/* The distance between input and output shrinks by the expansion of incompressible data, up to (compressedSize >> 8) + 2 bytes,
+ * and must stay larger than the 63 bytes the decoder can write beyond a copy : margin = (compressedSize >> 8) + 2 + 63 (+32 up to v1.11.1) */
 #define LZ4_DECOMPRESS_INPLACE_MARGIN(compressedSize)                          \
-	(((compressedSize) >> 8) + 32)
+	(((compressedSize) >> 8) + 65)
 #define LZ4_DECOMPRESS_INPLACE_BUFFER_SIZE(decompressedSize)                   \
 	((decompressedSize) +                                                  \
 	 LZ4_DECOMPRESS_INPLACE_MARGIN(                                        \
@@ -772,7 +847,7 @@ int LZ4_compress_destSize_extState(void *state, const char *src, char *dst,
 #include <linux/types.h>
 #include <linux/limits.h>
 typedef int8_t LZ4_i8;
-typedef uint8_t LZ4_byte;
+typedef unsigned char LZ4_byte;
 typedef uint16_t LZ4_u16;
 typedef uint32_t LZ4_u32;
 
@@ -839,36 +914,6 @@ union LZ4_streamDecode_u {
 *  Obsolete Functions
 **************************************/
 
-/*! Deprecation warnings
- *
- *  Deprecated functions make the compiler generate a warning when invoked.
- *  This is meant to invite users to update their source code.
- *  Should deprecation warnings be a problem, it is generally possible to disable them,
- *  typically with -Wno-deprecated-declarations for gcc
- *  or _CRT_SECURE_NO_WARNINGS in Visual.
- *
- *  Another method is to define LZ4_DISABLE_DEPRECATE_WARNINGS
- *  before including the header file.
- */
-#ifdef LZ4_DISABLE_DEPRECATE_WARNINGS
-#define LZ4_DEPRECATED(message) /* disable deprecation warnings */
-#else
-#if defined(__cplusplus) && (__cplusplus >= 201402) /* C++14 or greater */
-#define LZ4_DEPRECATED(message) [[deprecated(message)]]
-#elif defined(_MSC_VER)
-#define LZ4_DEPRECATED(message) __declspec(deprecated(message))
-#elif defined(__clang__) ||                                                    \
-	(defined(__GNUC__) && (__GNUC__ * 10 + __GNUC_MINOR__ >= 45))
-#define LZ4_DEPRECATED(message) __attribute__((deprecated(message)))
-#elif defined(__GNUC__) && (__GNUC__ * 10 + __GNUC_MINOR__ >= 31)
-#define LZ4_DEPRECATED(message) __attribute__((deprecated))
-#else
-#pragma message(                                                               \
-	"WARNING: LZ4_DEPRECATED needs custom implementation for this compiler")
-#define LZ4_DEPRECATED(message) /* disabled */
-#endif
-#endif /* LZ4_DISABLE_DEPRECATE_WARNINGS */
-
 /*! Removed in v1.11.0, deprecated since v1.7.x - v1.8.0 (liblz4 still exports them, for linked programs) :
  *  LZ4_compress*(), LZ4_uncompress*(), LZ4_create(), LZ4_sizeofStreamState(), LZ4_resetStreamState(),
  *  LZ4_slideInputBuffer(), LZ4_decompress_safe_withPrefix64k(), LZ4_decompress_fast_withPrefix64k() */
@@ -898,7 +943,12 @@ union LZ4_streamDecode_u {
  *         These issues never happen if input (compressed) data is correct.
  *         But they may happen if input data is invalid (error or intentional tampering).
  *         As a consequence, use these functions in trusted environments with trusted data **only**.
+ *
+ *  Build macro LZ4_STATIC_LINKING_ONLY_DISABLE_DECOMPRESS_FAST : removes these functions from the library, and also
+ *  LZ4_uncompress() and LZ4_decompress_fast_withPrefix64k(), which lz4.c exports without declaring them here.
+ *  A program which invokes them, built with the same macro, fails to compile, or to link (see lib/README.md).
  */
+#ifndef LZ4_STATIC_LINKING_ONLY_DISABLE_DECOMPRESS_FAST
 LZ4_DEPRECATED(
 	"This function is deprecated and unsafe. Consider using LZ4_decompress_safe_partial() instead")
 LZ4LIB_API int LZ4_decompress_fast(const char *src, char *dst,
@@ -915,10 +965,11 @@ LZ4LIB_API int LZ4_decompress_fast_usingDict(const char *src, char *dst,
 					     int originalSize,
 					     const char *dictStart,
 					     int dictSize);
+#endif /* LZ4_STATIC_LINKING_ONLY_DISABLE_DECOMPRESS_FAST */
 
 /*! LZ4_resetStream() : deprecated (v1.11.0)
- *  LZ4_resetStream(s) is replaced by LZ4_initStream(s, sizeof(*s)) : same behavior, @s may contain garbage.
- *  To start a new stream on an already initialized state, LZ4_resetStream_fast(s) is faster.
+ *  Use LZ4_initStream(s, sizeof(*s)) to initialize a state,
+ *  and LZ4_resetStream_fast(s) to start a new stream on an already initialized state.
  */
 LZ4_DEPRECATED("use LZ4_initStream(s, sizeof(*s)) instead")
 LZ4LIB_API void LZ4_resetStream(LZ4_stream_t *streamPtr);
