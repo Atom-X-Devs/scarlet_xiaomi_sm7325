@@ -919,7 +919,7 @@ static void check_thread_timers(struct task_struct *tsk,
 	u64 samples[CPUCLOCK_MAX];
 	unsigned long soft;
 
-	if (dl_task(tsk))
+	if (dl_prio(READ_ONCE(tsk->prio)))
 		check_dl_overrun(tsk);
 
 	if (expiry_cache_is_inactive(pct))
@@ -1161,7 +1161,7 @@ static inline bool fastpath_timer_check(struct task_struct *tsk)
 			return true;
 	}
 
-	if (dl_task(tsk) && tsk->dl.dl_overrun)
+	if (dl_prio(READ_ONCE(tsk->prio)) && tsk->dl.dl_overrun)
 		return true;
 
 	return false;
