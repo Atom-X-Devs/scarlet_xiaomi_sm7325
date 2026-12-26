@@ -174,7 +174,7 @@ static inline void next_free_nid(struct f2fs_sb_info *sbi, nid_t *nid)
 	struct free_nid *fnid;
 
 	spin_lock(&nm_i->nid_list_lock);
-	if (nm_i->nid_cnt[FREE_NID] <= 0) {
+	if (READ_ONCE(nm_i->nid_cnt[FREE_NID]) <= 0) {
 		spin_unlock(&nm_i->nid_list_lock);
 		return;
 	}

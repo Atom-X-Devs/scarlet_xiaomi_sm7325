@@ -149,9 +149,9 @@ static void update_general_status(struct f2fs_sb_info *sbi)
 	si->dirty_nats = NM_I(sbi)->nat_cnt[DIRTY_NAT];
 	si->sits = MAIN_SEGS(sbi);
 	si->dirty_sits = SIT_I(sbi)->dirty_sentries;
-	si->free_nids = NM_I(sbi)->nid_cnt[FREE_NID];
+	si->free_nids = READ_ONCE(NM_I(sbi)->nid_cnt[FREE_NID]);
 	si->avail_nids = NM_I(sbi)->available_nids;
-	si->alloc_nids = NM_I(sbi)->nid_cnt[PREALLOC_NID];
+	si->alloc_nids = READ_ONCE(NM_I(sbi)->nid_cnt[PREALLOC_NID]);
 	si->io_skip_bggc = sbi->io_skip_bggc;
 	si->other_skip_bggc = sbi->other_skip_bggc;
 	si->skipped_atomic_files[BG_GC] = sbi->skipped_atomic_files[BG_GC];
@@ -255,8 +255,8 @@ get_cache:
 	}
 
 	/* free nids */
-	si->cache_mem += (NM_I(sbi)->nid_cnt[FREE_NID] +
-				NM_I(sbi)->nid_cnt[PREALLOC_NID]) *
+	si->cache_mem += (READ_ONCE(NM_I(sbi)->nid_cnt[FREE_NID]) +
+				READ_ONCE(NM_I(sbi)->nid_cnt[PREALLOC_NID])) *
 				sizeof(struct free_nid);
 	si->cache_mem += NM_I(sbi)->nat_cnt[TOTAL_NAT] *
 				sizeof(struct nat_entry);

@@ -62,7 +62,7 @@ bool f2fs_available_free_memory(struct f2fs_sb_info *sbi, int type)
 	 * give 25%, 25%, 50%, 50%, 50% memory for each components respectively
 	 */
 	if (type == FREE_NIDS) {
-		mem_size = (nm_i->nid_cnt[FREE_NID] *
+		mem_size = (READ_ONCE(nm_i->nid_cnt[FREE_NID]) *
 				sizeof(struct free_nid)) >> PAGE_SHIFT;
 		res = mem_size < ((avail_ram * nm_i->ram_thresh / 100) >> 2);
 	} else if (type == NAT_ENTRIES) {
@@ -2177,7 +2177,7 @@ static int __insert_free_nid(struct f2fs_sb_info *sbi,
 		return err;
 
 	f2fs_bug_on(sbi, state != i->state);
-	nm_i->nid_cnt[state]++;
+	WRITE_ONCE(nm_i->nid_cnt[state], READ_ONCE(nm_i->nid_cnt[state]) + 1);
 	if (state == FREE_NID)
 		list_add_tail(&i->list, &nm_i->free_nid_list);
 	return 0;
@@ -2189,7 +2189,7 @@ static void __remove_free_nid(struct f2fs_sb_info *sbi,
 	struct f2fs_nm_info *nm_i = NM_I(sbi);
 
 	f2fs_bug_on(sbi, state != i->state);
-	nm_i->nid_cnt[state]--;
+	WRITE_ONCE(nm_i->nid_cnt[state], READ_ONCE(nm_i->nid_cnt[state]) - 1);
 	if (state == FREE_NID)
 		list_del(&i->list);
 	radix_tree_delete(&nm_i->free_nid_root, i->nid);
@@ -2202,8 +2202,10 @@ static void __move_free_nid(struct f2fs_sb_info *sbi, struct free_nid *i,
 
 	f2fs_bug_on(sbi, org_state != i->state);
 	i->state = dst_state;
-	nm_i->nid_cnt[org_state]--;
-	nm_i->nid_cnt[dst_state]++;
+	WRITE_ONCE(nm_i->nid_cnt[org_state],
+		   READ_ONCE(nm_i->nid_cnt[org_state]) - 1);
+	WRITE_ONCE(nm_i->nid_cnt[dst_state],
+		   READ_ONCE(nm_i->nid_cnt[dst_state]) + 1);
 
 	switch (dst_state) {
 	case PREALLOC_NID:
@@ -2411,7 +2413,7 @@ static void scan_free_nid_bits(struct f2fs_sb_info *sbi)
 			nid = i * NAT_ENTRY_PER_BLOCK + idx;
 			add_free_nid(sbi, nid, true, false);
 
-			if (nm_i->nid_cnt[FREE_NID] >= MAX_FREE_NIDS)
+			if (READ_ONCE(nm_i->nid_cnt[FREE_NID]) >= MAX_FREE_NIDS)
 				goto out;
 		}
 	}
@@ -2435,7 +2437,7 @@ static int __f2fs_build_free_nids(struct f2fs_sb_info *sbi,
 		nid = NAT_BLOCK_OFFSET(nid) * NAT_ENTRY_PER_BLOCK;
 
 	/* Enough entries */
-	if (nm_i->nid_cnt[FREE_NID] >= NAT_ENTRY_PER_BLOCK)
+	if (READ_ONCE(nm_i->nid_cnt[FREE_NID]) >= NAT_ENTRY_PER_BLOCK)
 		return 0;
 
 	if (!sync && !f2fs_available_free_memory(sbi, FREE_NIDS))
@@ -2445,7 +2447,7 @@ static int __f2fs_build_free_nids(struct f2fs_sb_info *sbi,
 		/* try to find free nids in free_nid_bitmap */
 		scan_free_nid_bits(sbi);
 
-		if (nm_i->nid_cnt[FREE_NID] >= NAT_ENTRY_PER_BLOCK)
+		if (READ_ONCE(nm_i->nid_cnt[FREE_NID]) >= NAT_ENTRY_PER_BLOCK)
 			return 0;
 	}
 
@@ -2530,7 +2532,7 @@ retry:
 	}
 
 	/* We should not use stale free nids created by f2fs_build_free_nids */
-	if (nm_i->nid_cnt[FREE_NID] && !on_f2fs_build_free_nids(nm_i)) {
+	if (READ_ONCE(nm_i->nid_cnt[FREE_NID]) && !on_f2fs_build_free_nids(nm_i)) {
 		f2fs_bug_on(sbi, list_empty(&nm_i->free_nid_list));
 		i = list_first_entry(&nm_i->free_nid_list,
 					struct free_nid, list);
@@ -2607,20 +2609,20 @@ int f2fs_try_to_free_nids(struct f2fs_sb_info *sbi, int nr_shrink)
 	struct f2fs_nm_info *nm_i = NM_I(sbi);
 	int nr = nr_shrink;
 
-	if (nm_i->nid_cnt[FREE_NID] <= MAX_FREE_NIDS)
+	if (READ_ONCE(nm_i->nid_cnt[FREE_NID]) <= MAX_FREE_NIDS)
 		return 0;
 
 	if (!mutex_trylock(&nm_i->build_lock))
 		return 0;
 
-	while (nr_shrink && nm_i->nid_cnt[FREE_NID] > MAX_FREE_NIDS) {
+	while (nr_shrink && READ_ONCE(nm_i->nid_cnt[FREE_NID]) > MAX_FREE_NIDS) {
 		struct free_nid *i, *next;
 		unsigned int batch = SHRINK_NID_BATCH_SIZE;
 
 		spin_lock(&nm_i->nid_list_lock);
 		list_for_each_entry_safe(i, next, &nm_i->free_nid_list, list) {
 			if (!nr_shrink || !batch ||
-				nm_i->nid_cnt[FREE_NID] <= MAX_FREE_NIDS)
+				READ_ONCE(nm_i->nid_cnt[FREE_NID]) <= MAX_FREE_NIDS)
 				break;
 			__remove_free_nid(sbi, i, FREE_NID);
 			kmem_cache_free(free_nid_slab, i);
@@ -3160,8 +3162,8 @@ static int init_node_manager(struct f2fs_sb_info *sbi)
 	/* not used nids: 0, node, meta, (and root counted as valid node) */
 	nm_i->available_nids = nm_i->max_nid - sbi->total_valid_node_count -
 						F2FS_RESERVED_NODE_NUM;
-	nm_i->nid_cnt[FREE_NID] = 0;
-	nm_i->nid_cnt[PREALLOC_NID] = 0;
+	WRITE_ONCE(nm_i->nid_cnt[FREE_NID], 0);
+	WRITE_ONCE(nm_i->nid_cnt[PREALLOC_NID], 0);
 	nm_i->ram_thresh = DEF_RAM_THRESHOLD;
 	nm_i->ra_nid_pages = DEF_RA_NID_PAGES;
 	nm_i->dirty_nats_ratio = DEF_DIRTY_NAT_RATIO_THRESHOLD;
@@ -3278,8 +3280,8 @@ void f2fs_destroy_node_manager(struct f2fs_sb_info *sbi)
 		kmem_cache_free(free_nid_slab, i);
 		spin_lock(&nm_i->nid_list_lock);
 	}
-	f2fs_bug_on(sbi, nm_i->nid_cnt[FREE_NID]);
-	f2fs_bug_on(sbi, nm_i->nid_cnt[PREALLOC_NID]);
+	f2fs_bug_on(sbi, READ_ONCE(nm_i->nid_cnt[FREE_NID]));
+	f2fs_bug_on(sbi, READ_ONCE(nm_i->nid_cnt[PREALLOC_NID]));
 	f2fs_bug_on(sbi, !list_empty(&nm_i->free_nid_list));
 	spin_unlock(&nm_i->nid_list_lock);
 
