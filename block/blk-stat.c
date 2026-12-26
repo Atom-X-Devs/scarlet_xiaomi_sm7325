@@ -20,32 +20,42 @@ struct blk_queue_stats {
 
 void blk_rq_stat_init(struct blk_rq_stat *stat)
 {
-	stat->min = -1ULL;
-	stat->max = stat->nr_samples = stat->mean = 0;
-	stat->batch = 0;
+	WRITE_ONCE(stat->min, -1ULL);
+	WRITE_ONCE(stat->max, 0);
+	WRITE_ONCE(stat->nr_samples, 0);
+	WRITE_ONCE(stat->mean, 0);
+	WRITE_ONCE(stat->batch, 0);
 }
 
 /* src is a per-cpu stat, mean isn't initialized */
 void blk_rq_stat_sum(struct blk_rq_stat *dst, struct blk_rq_stat *src)
 {
-	if (dst->nr_samples + src->nr_samples <= dst->nr_samples)
+	u32 src_nr = READ_ONCE(src->nr_samples);
+
+	if (dst->nr_samples + src_nr <= dst->nr_samples)
 		return;
 
-	dst->min = min(dst->min, src->min);
-	dst->max = max(dst->max, src->max);
+	dst->min = min(dst->min, READ_ONCE(src->min));
+	dst->max = max(dst->max, READ_ONCE(src->max));
 
-	dst->mean = div_u64(src->batch + dst->mean * dst->nr_samples,
-				dst->nr_samples + src->nr_samples);
+	dst->mean = div_u64(READ_ONCE(src->batch) +
+			    dst->mean * dst->nr_samples,
+			    dst->nr_samples + src_nr);
 
-	dst->nr_samples += src->nr_samples;
+	dst->nr_samples += src_nr;
 }
 
 void blk_rq_stat_add(struct blk_rq_stat *stat, u64 value)
 {
-	stat->min = min(stat->min, value);
-	stat->max = max(stat->max, value);
-	stat->batch += value;
-	stat->nr_samples++;
+	u64 min_val = READ_ONCE(stat->min);
+	u64 max_val = READ_ONCE(stat->max);
+	u64 batch = READ_ONCE(stat->batch);
+	u32 nr = READ_ONCE(stat->nr_samples);
+
+	WRITE_ONCE(stat->min, min(min_val, value));
+	WRITE_ONCE(stat->max, max(max_val, value));
+	WRITE_ONCE(stat->batch, batch + value);
+	WRITE_ONCE(stat->nr_samples, nr + 1);
 }
 
 void blk_stat_add(struct request *rq, u64 now)
