@@ -1213,15 +1213,15 @@ static int ep_poll_callback(wait_queue_entry_t *wait, unsigned mode, int sync, v
 	 * wait list.
 	 */
 	if (waitqueue_active(&ep->wq)) {
-		if ((epi->event.events & EPOLLEXCLUSIVE) &&
+		if ((READ_ONCE(epi->event.events) & EPOLLEXCLUSIVE) &&
 					!(pollflags & POLLFREE)) {
 			switch (pollflags & EPOLLINOUT_BITS) {
 			case EPOLLIN:
-				if (epi->event.events & EPOLLIN)
+				if (READ_ONCE(epi->event.events) & EPOLLIN)
 					ewake = 1;
 				break;
 			case EPOLLOUT:
-				if (epi->event.events & EPOLLOUT)
+				if (READ_ONCE(epi->event.events) & EPOLLOUT)
 					ewake = 1;
 				break;
 			case 0:
@@ -1244,7 +1244,7 @@ out_unlock:
 	if (pwake)
 		ep_poll_safewake(&ep->poll_wait);
 
-	if (!(epi->event.events & EPOLLEXCLUSIVE))
+	if (!(READ_ONCE(epi->event.events) & EPOLLEXCLUSIVE))
 		ewake = 1;
 
 	if (pollflags & POLLFREE) {
@@ -1738,9 +1738,10 @@ static __poll_t ep_send_events_proc(struct eventpoll *ep, struct list_head *head
 		}
 		esed->res++;
 		uevent++;
-		if (epi->event.events & EPOLLONESHOT)
-			epi->event.events &= EP_PRIVATE_BITS;
-		else if (!(epi->event.events & EPOLLET)) {
+		revents = READ_ONCE(epi->event.events);
+		if (revents & EPOLLONESHOT)
+			WRITE_ONCE(epi->event.events, revents & EP_PRIVATE_BITS);
+		else if (!(revents & EPOLLET)) {
 			/*
 			 * If this file has been added with Level
 			 * Trigger mode, we need to insert back inside
