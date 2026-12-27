@@ -925,7 +925,7 @@ static inline bool cgroup_task_freeze(struct task_struct *task)
 
 static inline bool cgroup_task_frozen(struct task_struct *task)
 {
-	return task->frozen;
+	return READ_ONCE(task->frozen);
 }
 
 #else /* !CONFIG_CGROUPS */

@@ -6296,7 +6296,7 @@ void cgroup_post_fork(struct task_struct *child)
 		 */
 		if (unlikely(cgroup_task_freeze(child))) {
 			spin_lock(&child->sighand->siglock);
-			WARN_ON_ONCE(child->frozen);
+			WARN_ON_ONCE(READ_ONCE(child->frozen));
 			child->jobctl |= JOBCTL_TRAP_FREEZE;
 			spin_unlock(&child->sighand->siglock);
 

@@ -108,11 +108,11 @@ void cgroup_enter_frozen(void)
 {
 	struct cgroup *cgrp;
 
-	if (current->frozen)
+	if (READ_ONCE(current->frozen))
 		return;
 
 	spin_lock_irq(&css_set_lock);
-	current->frozen = true;
+	WRITE_ONCE(current->frozen, true);
 	cgrp = task_dfl_cgroup(current);
 	cgroup_inc_frozen_cnt(cgrp);
 	cgroup_update_frozen(cgrp);
@@ -137,8 +137,8 @@ void cgroup_leave_frozen(bool always_leave)
 	if (always_leave || !test_bit(CGRP_FREEZE, &cgrp->flags)) {
 		cgroup_dec_frozen_cnt(cgrp);
 		cgroup_update_frozen(cgrp);
-		WARN_ON_ONCE(!current->frozen);
-		current->frozen = false;
+		WARN_ON_ONCE(!READ_ONCE(current->frozen));
+		WRITE_ONCE(current->frozen, false);
 	} else if (!(current->jobctl & JOBCTL_TRAP_FREEZE)) {
 		spin_lock(&current->sighand->siglock);
 		current->jobctl |= JOBCTL_TRAP_FREEZE;
@@ -236,7 +236,7 @@ void cgroup_freezer_migrate_task(struct task_struct *task,
 	 */
 	if (!test_bit(CGRP_FREEZE, &src->flags) &&
 	    !test_bit(CGRP_FREEZE, &dst->flags) &&
-	    !task->frozen)
+	    !READ_ONCE(task->frozen))
 		return;
 
 	/*
@@ -244,7 +244,7 @@ void cgroup_freezer_migrate_task(struct task_struct *task,
 	 * Note, that if the task is frozen, but the destination cgroup is not
 	 * frozen, we bump both counters to keep them balanced.
 	 */
-	if (task->frozen) {
+	if (READ_ONCE(task->frozen)) {
 		cgroup_inc_frozen_cnt(dst);
 		cgroup_dec_frozen_cnt(src);
 	}
