@@ -149,15 +149,22 @@ struct epitem {
 	/* The file descriptor information this item refers to */
 	struct epoll_filefd ffd;
 
-	/* Number of active wait queue attached to poll operations */
-	int nwait;
+ 	/*
+	 * nwait is used while installing poll wait queues. Once that setup
+	 * succeeds, the same storage holds the dying flag, protected by
+	 * file->f_lock.
+ 	 */
+	union {
+		/* Number of active wait queue attached to poll operations */
+		int nwait;
 
-	/*
-	 * Protected by file->f_lock, true for to-be-released epitem already
-	 * removed from the "struct file" items list; together with
-	 * eventpoll->refcount orchestrates "struct eventpoll" disposal
-	 */
-	bool dying;
+		/*
+		 * Protected by file->f_lock, true for to-be-released epitem already
+		 * removed from the "struct file" items list; together with
+		 * eventpoll->refcount orchestrates "struct eventpoll" disposal
+		 */
+		bool dying;
+	};
 
 	/* List containing poll wait queues */
 	struct list_head pwqlist;
@@ -1610,6 +1617,12 @@ static int ep_insert(struct eventpoll *ep, const struct epoll_event *event,
 	error = -ENOMEM;
 	if (epi->nwait < 0)
 		goto error_unregister;
+
+	/*
+	 * nwait is no longer needed after installing the poll wait queues.
+	 * Switch the shared storage to the dying flag.
+	 */
+	epi->dying = false;
 
 	/* We have to drop the new item inside our item list to keep track of it */
 	write_lock_irq(&ep->lock);
