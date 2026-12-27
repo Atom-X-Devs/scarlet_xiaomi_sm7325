@@ -209,7 +209,7 @@ static void calc_uid_cputime(struct uid_entry *uid_entry,
 
 		for_each_thread(p, t) {
 			/* avoid double accounting of dying threads */
-			if (!(t->flags & PF_EXITING)) {
+			if (!(READ_ONCE(t->flags) & PF_EXITING)) {
 				task_cputime_adjusted(t, &utime, &stime);
 				*total_utime += utime;
 				*total_stime += stime;
@@ -324,7 +324,7 @@ static void add_uid_io_stats(struct uid_entry *uid_entry,
 	struct task_entry *task_entry __maybe_unused;
 
 	/* avoid double accounting of dying threads */
-	if (slot != UID_STATE_DEAD_TASKS && (task->flags & PF_EXITING))
+	if (slot != UID_STATE_DEAD_TASKS && (READ_ONCE(task->flags) & PF_EXITING))
 		return;
 
 	__add_uid_io_stats(uid_entry, &task->ioac, slot);
@@ -346,7 +346,7 @@ static void update_io_stats_uid(struct uid_entry *uid_entry)
 			continue;
 		for_each_thread(p, t) {
 			/* avoid double accounting of dying threads */
-			if (!(t->flags & PF_EXITING)) {
+			if (!(READ_ONCE(t->flags) & PF_EXITING)) {
 				io.read_bytes += t->ioac.read_bytes;
 				io.write_bytes += compute_write_bytes(&t->ioac);
 				io.rchar += t->ioac.rchar;
