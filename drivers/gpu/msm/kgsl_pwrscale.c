@@ -384,7 +384,7 @@ int kgsl_devfreq_get_dev_status(struct device *dev,
 
 	kgsl_pwrctrl_busy_time(device, stat->total_time, stat->busy_time);
 	trace_kgsl_pwrstats(device, stat->total_time,
-		&pwrscale->accum_stats, device->active_context_count);
+		&pwrscale->accum_stats, READ_ONCE(device->active_context_count));
 	memset(&pwrscale->accum_stats, 0, sizeof(pwrscale->accum_stats));
 
 	mutex_unlock(&device->mutex);

@@ -130,12 +130,12 @@ static void _track_context(struct adreno_device *adreno_dev,
 
 	_add_context(adreno_dev, drawctxt);
 
-	device->active_context_count =
-			_adreno_count_active_contexts(adreno_dev,
-					__count_context, NULL);
-	drawqueue->active_context_count =
-			_adreno_count_active_contexts(adreno_dev,
-					__count_drawqueue_context, drawqueue);
+	WRITE_ONCE(device->active_context_count,
+		   _adreno_count_active_contexts(adreno_dev,
+					__count_context, NULL));
+	WRITE_ONCE(drawqueue->active_context_count,
+		   _adreno_count_active_contexts(adreno_dev,
+					__count_drawqueue_context, drawqueue));
 
 	spin_unlock(&adreno_dev->active_list_lock);
 }
@@ -150,7 +150,7 @@ static void _track_context(struct adreno_device *adreno_dev,
 static inline int
 _drawqueue_inflight(struct adreno_dispatcher_drawqueue *drawqueue)
 {
-	return (drawqueue->active_context_count > 1)
+	return (READ_ONCE(drawqueue->active_context_count) > 1)
 		? _dispatcher_q_inflight_lo : _dispatcher_q_inflight_hi;
 }
 

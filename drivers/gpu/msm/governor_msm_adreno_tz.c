@@ -370,7 +370,7 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
 	priv->bin.busy_time += stats->busy_time;
 
 	if (stats->private_data)
-		context_count =  *((int *)stats->private_data);
+		context_count = READ_ONCE(*((int *)stats->private_data));
 
 	/* Update the GPU load statistics */
 	compute_work_load(stats, devfreq);
