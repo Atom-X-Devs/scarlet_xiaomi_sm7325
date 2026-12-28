@@ -435,7 +435,7 @@ static inline bool scsi_host_is_busy(struct Scsi_Host *shost)
 		return true;
 	if (atomic_read(&shost->host_blocked) > 0)
 		return true;
-	if (shost->host_self_blocked)
+	if (READ_ONCE(shost->host_self_blocked))
 		return true;
 	return false;
 }
@@ -1408,7 +1408,7 @@ static inline int scsi_host_queue_ready(struct request_queue *q,
 
 	if (shost->can_queue > 0 && busy >= shost->can_queue)
 		goto starved;
-	if (shost->host_self_blocked)
+	if (READ_ONCE(shost->host_self_blocked))
 		goto starved;
 
 	/* We're OK to process the command, so we can't be starved */
@@ -1964,7 +1964,7 @@ EXPORT_SYMBOL_GPL(scsi_device_from_queue);
  */
 void scsi_block_requests(struct Scsi_Host *shost)
 {
-	shost->host_self_blocked = 1;
+	WRITE_ONCE(shost->host_self_blocked, 1);
 }
 EXPORT_SYMBOL(scsi_block_requests);
 
@@ -1990,7 +1990,7 @@ EXPORT_SYMBOL(scsi_block_requests);
  */
 void scsi_unblock_requests(struct Scsi_Host *shost)
 {
-	shost->host_self_blocked = 0;
+	WRITE_ONCE(shost->host_self_blocked, 0);
 	scsi_run_host_queues(shost);
 }
 EXPORT_SYMBOL(scsi_unblock_requests);

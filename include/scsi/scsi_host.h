@@ -624,9 +624,12 @@ struct Scsi_Host {
 
 	/*
 	 * Host has requested that no further requests come through for the
-	 * time being.
+	 * time being.  Kept out of the bitfield group above because it is
+	 * set and cleared without a lock while request dispatch reads it
+	 * locklessly, so it needs single-word READ_ONCE()/WRITE_ONCE()
+	 * accesses rather than a bitfield RMW on a shared word.
 	 */
-	unsigned host_self_blocked:1;
+	unsigned int host_self_blocked;
     
 	/*
 	 * Host uses correct SCSI ordering not PC ordering. The bit is
