@@ -587,12 +587,12 @@ ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
 	if (f.file) {
 		loff_t pos, *ppos = file_ppos(f.file);
 		if (ppos) {
-			pos = *ppos;
+			pos = READ_ONCE(*ppos);
 			ppos = &pos;
 		}
 		ret = vfs_read(f.file, buf, count, ppos);
 		if (ret >= 0 && ppos)
-			f.file->f_pos = pos;
+			WRITE_ONCE(f.file->f_pos, pos);
 		fdput_pos(f);
 	}
 	return ret;
@@ -611,12 +611,12 @@ ssize_t ksys_write(unsigned int fd, const char __user *buf, size_t count)
 	if (f.file) {
 		loff_t pos, *ppos = file_ppos(f.file);
 		if (ppos) {
-			pos = *ppos;
+			pos = READ_ONCE(*ppos);
 			ppos = &pos;
 		}
 		ret = vfs_write(f.file, buf, count, ppos);
 		if (ret >= 0 && ppos)
-			f.file->f_pos = pos;
+			WRITE_ONCE(f.file->f_pos, pos);
 		fdput_pos(f);
 	}
 
@@ -1090,12 +1090,12 @@ static ssize_t do_readv(unsigned long fd, const struct iovec __user *vec,
 	if (f.file) {
 		loff_t pos, *ppos = file_ppos(f.file);
 		if (ppos) {
-			pos = *ppos;
+			pos = READ_ONCE(*ppos);
 			ppos = &pos;
 		}
 		ret = vfs_readv(f.file, vec, vlen, ppos, flags);
 		if (ret >= 0 && ppos)
-			f.file->f_pos = pos;
+			WRITE_ONCE(f.file->f_pos, pos);
 		fdput_pos(f);
 	}
 
@@ -1114,12 +1114,12 @@ static ssize_t do_writev(unsigned long fd, const struct iovec __user *vec,
 	if (f.file) {
 		loff_t pos, *ppos = file_ppos(f.file);
 		if (ppos) {
-			pos = *ppos;
+			pos = READ_ONCE(*ppos);
 			ppos = &pos;
 		}
 		ret = vfs_writev(f.file, vec, vlen, ppos, flags);
 		if (ret >= 0 && ppos)
-			f.file->f_pos = pos;
+			WRITE_ONCE(f.file->f_pos, pos);
 		fdput_pos(f);
 	}
 
@@ -1264,10 +1264,10 @@ static size_t do_compat_readv(compat_ulong_t fd,
 
 	if (!f.file)
 		return -EBADF;
-	pos = f.file->f_pos;
+	pos = READ_ONCE(f.file->f_pos);
 	ret = compat_readv(f.file, vec, vlen, &pos, flags);
 	if (ret >= 0)
-		f.file->f_pos = pos;
+		WRITE_ONCE(f.file->f_pos, pos);
 	fdput_pos(f);
 	return ret;
 
@@ -1374,10 +1374,10 @@ static size_t do_compat_writev(compat_ulong_t fd,
 
 	if (!f.file)
 		return -EBADF;
-	pos = f.file->f_pos;
+	pos = READ_ONCE(f.file->f_pos);
 	ret = compat_writev(f.file, vec, vlen, &pos, flags);
 	if (ret >= 0)
-		f.file->f_pos = pos;
+		WRITE_ONCE(f.file->f_pos, pos);
 	fdput_pos(f);
 	return ret;
 }
