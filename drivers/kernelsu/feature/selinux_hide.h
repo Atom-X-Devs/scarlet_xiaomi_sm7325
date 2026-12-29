@@ -234,7 +234,7 @@ static void ksu_add_shit_to_list(u32 cmd, const char *args[])
 
 static __always_inline bool ksu_sel_isspace(char c)
 {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+	return c == ' ' || (unsigned char)(c - '\t') <= ('\r' - '\t');
 }
 
 static __always_inline bool ksu_memeq_ct(const char *a, const char *b, size_t len)
