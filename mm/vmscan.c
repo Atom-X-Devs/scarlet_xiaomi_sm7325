@@ -89,6 +89,9 @@ struct scan_control {
 	/* Can pages be swapped as part of reclaim? */
 	unsigned int may_swap:1;
 
+	/* Abort reclaim early when freezing for suspend */
+	unsigned int abort_on_freeze:1;
+
 	/*
 	 * Cgroup memory below memory.low is protected as long as we
 	 * don't threaten to OOM. If any cgroup is reclaimed at
@@ -1158,6 +1161,9 @@ static unsigned long shrink_page_list(struct list_head *page_list,
 
 		cond_resched();
 
+		if (sc->abort_on_freeze && unlikely(freezing(current)))
+			break;
+
 		page = lru_to_page(page_list);
 		list_del(&page->lru);
 
@@ -2199,11 +2205,15 @@ unsigned long reclaim_pages(struct list_head *page_list)
 		.may_writepage = 1,
 		.may_unmap = 1,
 		.may_swap = 1,
+		.abort_on_freeze = 1,
 	};
 
 	noreclaim_flag = memalloc_noreclaim_save();
 
 	while (!list_empty(page_list)) {
+		if (sc.abort_on_freeze && unlikely(freezing(current)))
+			break;
+
 		page = lru_to_page(page_list);
 		if (nid == -1) {
 			nid = page_to_nid(page);
@@ -2239,6 +2249,13 @@ unsigned long reclaim_pages(struct list_head *page_list)
 			list_del(&page->lru);
 			putback_lru_page(page);
 		}
+	}
+
+	/* Return any pages left isolated after an early abort */
+	while (!list_empty(page_list)) {
+		page = lru_to_page(page_list);
+		list_del(&page->lru);
+		putback_lru_page(page);
 	}
 
 	memalloc_noreclaim_restore(noreclaim_flag);

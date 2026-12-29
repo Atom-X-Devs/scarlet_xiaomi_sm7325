@@ -30,6 +30,7 @@
 #include <linux/shmem_fs.h>
 #include <linux/mmu_notifier.h>
 #include <linux/uio.h>
+#include <linux/freezer.h>
 #include <asm/tlb.h>
 
 #include "internal.h"
@@ -339,6 +340,14 @@ static int madvise_cold_or_pageout_pte_range(pmd_t *pmd,
 	if (fatal_signal_pending(current))
 		return -EINTR;
 
+	/*
+	 * Pageout reclaim can take a long time. Abort the walk when
+	 * freezing so the task can return to userspace and enter the
+	 * refrigerator for suspend.
+	 */
+	if (pageout && freezing(current))
+		return -EINTR;
+
 	pageout_anon_only_filter = pageout && !vma_is_anonymous(vma) &&
 					!can_do_file_pageout(vma);
 
@@ -406,8 +415,11 @@ static int madvise_cold_or_pageout_pte_range(pmd_t *pmd,
 			deactivate_page(page);
 huge_unlock:
 		spin_unlock(ptl);
-		if (pageout)
+		if (pageout) {
 			reclaim_pages(&page_list);
+			if (freezing(current))
+				return -EINTR;
+		}
 		return 0;
 	}
 
@@ -517,6 +529,9 @@ restart:
 		reclaim_pages(&page_list);
 	cond_resched();
 
+	if (pageout && freezing(current))
+		return -EINTR;
+
 	return 0;
 }
 
@@ -558,18 +573,21 @@ static long madvise_cold(struct vm_area_struct *vma,
 	return 0;
 }
 
-static void madvise_pageout_page_range(struct mmu_gather *tlb,
+static int madvise_pageout_page_range(struct mmu_gather *tlb,
 			     struct vm_area_struct *vma,
 			     unsigned long addr, unsigned long end)
 {
+	int err;
 	struct madvise_walk_private walk_private = {
 		.pageout = true,
 		.tlb = tlb,
 	};
 
 	tlb_start_vma(tlb, vma);
-	walk_page_range(vma->vm_mm, addr, end, &cold_walk_ops, &walk_private);
+	err = walk_page_range(vma->vm_mm, addr, end, &cold_walk_ops, &walk_private);
 	tlb_end_vma(tlb, vma);
+
+	return err;
 }
 
 static long madvise_pageout(struct vm_area_struct *vma,
@@ -578,10 +596,14 @@ static long madvise_pageout(struct vm_area_struct *vma,
 {
 	struct mm_struct *mm = vma->vm_mm;
 	struct mmu_gather tlb;
+	int err;
 
 	*prev = vma;
 	if (!can_madv_lru_vma(vma))
 		return -EINVAL;
+
+	if (freezing(current))
+		return -EINTR;
 
 	/*
 	 * If the VMA belongs to a private file mapping, there can be private
@@ -595,10 +617,10 @@ static long madvise_pageout(struct vm_area_struct *vma,
 
 	lru_add_drain();
 	tlb_gather_mmu(&tlb, mm, start_addr, end_addr);
-	madvise_pageout_page_range(&tlb, vma, start_addr, end_addr);
+	err = madvise_pageout_page_range(&tlb, vma, start_addr, end_addr);
 	tlb_finish_mmu(&tlb, start_addr, end_addr);
 
-	return 0;
+	return err;
 }
 
 static int madvise_free_pte_range(pmd_t *pmd, unsigned long addr,
