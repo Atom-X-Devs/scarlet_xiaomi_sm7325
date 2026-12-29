@@ -380,9 +380,9 @@ static struct f2fs_dir_entry *find_in_level(struct inode *dir,
 		f2fs_put_page(dentry_page, 0);
 	}
 
-	if (!de && room && F2FS_I(dir)->chash != fname->hash) {
-		F2FS_I(dir)->chash = fname->hash;
-		F2FS_I(dir)->clevel = level;
+	if (!de && room && READ_ONCE(F2FS_I(dir)->chash) != fname->hash) {
+		WRITE_ONCE(F2FS_I(dir)->clevel, level);
+		WRITE_ONCE(F2FS_I(dir)->chash, fname->hash);
 	}
 
 	return de;
@@ -725,9 +725,9 @@ int f2fs_add_regular_entry(struct inode *dir, const struct f2fs_filename *fname,
 	slots = GET_DENTRY_SLOTS(fname->disk_name.len);
 
 	current_depth = F2FS_I(dir)->i_current_depth;
-	if (F2FS_I(dir)->chash == fname->hash) {
-		level = F2FS_I(dir)->clevel;
-		F2FS_I(dir)->chash = 0;
+	if (READ_ONCE(F2FS_I(dir)->chash) == fname->hash) {
+		level = READ_ONCE(F2FS_I(dir)->clevel);
+		WRITE_ONCE(F2FS_I(dir)->chash, 0);
 	}
 
 start:
