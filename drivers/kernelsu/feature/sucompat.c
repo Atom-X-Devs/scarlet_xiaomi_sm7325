@@ -434,6 +434,12 @@ static __always_inline void ksu_sucompat_kernel_execve(int *restrict fd, void **
 	ksu_preinit_execve(filename_ptr, nullptr, u_argv, u_envp);
 #endif // we defer hooking on branch link it should be caught by sys_execve first
 
+	if (unlikely(!!fd && fd != (int *)AT_FDCWD && *fd != AT_FDCWD))
+		return;
+
+	if (unlikely(!!flags && !!*flags))
+		return;
+
 	if (!is_su_allowed((const void **)filename_ptr))
 		return;
 
