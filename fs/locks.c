@@ -687,7 +687,7 @@ static void locks_delete_global_locks(struct file_lock *fl)
 	 * is done while holding the flc_lock, and new insertions into the list
 	 * also require that it be held.
 	 */
-	if (hlist_unhashed(&fl->fl_link))
+	if (hlist_unhashed_lockless(&fl->fl_link))
 		return;
 
 	fll = per_cpu_ptr(&file_lock_list, fl->fl_link_cpu);
