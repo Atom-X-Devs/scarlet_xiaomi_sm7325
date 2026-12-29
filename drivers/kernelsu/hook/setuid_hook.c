@@ -1,4 +1,4 @@
-static __always_inline void ksu_handle_setresuid_cred(struct cred *new, const struct cred *old)
+static noinline void ksu_handle_setresuid_cred(struct cred *new, const struct cred *old)
 {
 	if (!new || !old)
 		return;
