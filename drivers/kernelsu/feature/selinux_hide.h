@@ -433,14 +433,6 @@ static __always_inline void ksu_corrupt_type_char(char *type_ptr, bool do_corrup
 	type_ptr[0] = do_corrupt ? repl : orig;
 }
 
-static __always_inline void replace_after_second_colon(char *str, size_t bound)
-{
-	size_t type_len = 0;
-	size_t type_off = ksu_extract_context_type(str, bound, &type_len);
-	if (type_len > 0)
-		ksu_corrupt_type_char(str + type_off, true);
-}
-
 static __always_inline bool ksu_sanitize_single_context(char *str, size_t limit)
 {
 	size_t type_len = 0;
