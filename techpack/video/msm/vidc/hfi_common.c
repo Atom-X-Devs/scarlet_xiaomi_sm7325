@@ -479,20 +479,20 @@ static int __write_queue(struct vidc_iface_q_info *qinfo, u8 *packet,
 		return -ENODATA;
 	}
 
-	read_idx = queue->qhdr_read_idx;
-	write_idx = queue->qhdr_write_idx;
+	read_idx = READ_ONCE(queue->qhdr_read_idx);
+	write_idx = READ_ONCE(queue->qhdr_write_idx);
 
 	empty_space = (write_idx >=  read_idx) ?
 		((qinfo->q_array.mem_size>>2) - (write_idx -  read_idx)) :
 		(read_idx - write_idx);
 	if (empty_space <= packet_size_in_words) {
-		queue->qhdr_tx_req =  1;
+		WRITE_ONCE(queue->qhdr_tx_req, 1);
 		s_vpr_e(sid, "Insufficient size (%d) to write (%d)\n",
 					  empty_space, packet_size_in_words);
 		return -ENOTEMPTY;
 	}
 
-	queue->qhdr_tx_req =  0;
+	WRITE_ONCE(queue->qhdr_tx_req, 0);
 
 	new_write_idx = write_idx + packet_size_in_words;
 	write_ptr = (u32 *)((qinfo->q_array.align_virtual_addr) +
@@ -520,9 +520,9 @@ static int __write_queue(struct vidc_iface_q_info *qinfo, u8 *packet,
 	 * write index
 	 */
 	mb();
-	queue->qhdr_write_idx = new_write_idx;
+	WRITE_ONCE(queue->qhdr_write_idx, new_write_idx);
 	if (rx_req_is_set)
-		*rx_req_is_set = queue->qhdr_rx_req == 1;
+		*rx_req_is_set = READ_ONCE(queue->qhdr_rx_req) == 1;
 	/*
 	 * Memory barrier to make sure write index is updated before an
 	 * interrupt is raised on venus.
@@ -629,11 +629,11 @@ static int __read_queue(struct vidc_iface_q_info *qinfo, u8 *packet,
 	if (queue->qhdr_type & HFI_Q_ID_CTRL_TO_HOST_MSG_Q)
 		receive_request = 1;
 
-	read_idx = queue->qhdr_read_idx;
-	write_idx = queue->qhdr_write_idx;
+	read_idx = READ_ONCE(queue->qhdr_read_idx);
+	write_idx = READ_ONCE(queue->qhdr_write_idx);
 
 	if (read_idx == write_idx) {
-		queue->qhdr_rx_req = receive_request;
+		WRITE_ONCE(queue->qhdr_rx_req, receive_request);
 		/*
 		 * mb() to ensure qhdr is updated in main memory
 		 * so that venus reads the updated header values
@@ -643,8 +643,8 @@ static int __read_queue(struct vidc_iface_q_info *qinfo, u8 *packet,
 		d_vpr_l(
 			"%s queue is empty, rx_req = %u, tx_req = %u, read_idx = %u\n",
 			receive_request ? "message" : "debug",
-			queue->qhdr_rx_req, queue->qhdr_tx_req,
-			queue->qhdr_read_idx);
+			READ_ONCE(queue->qhdr_rx_req), READ_ONCE(queue->qhdr_tx_req),
+			READ_ONCE(queue->qhdr_read_idx));
 		return -ENODATA;
 	}
 
@@ -687,18 +687,18 @@ static int __read_queue(struct vidc_iface_q_info *qinfo, u8 *packet,
 	}
 
 	if (new_read_idx != write_idx)
-		queue->qhdr_rx_req = 0;
+		WRITE_ONCE(queue->qhdr_rx_req, 0);
 	else
-		queue->qhdr_rx_req = receive_request;
+		WRITE_ONCE(queue->qhdr_rx_req, receive_request);
 
-	queue->qhdr_read_idx = new_read_idx;
+	WRITE_ONCE(queue->qhdr_read_idx, new_read_idx);
 	/*
 	 * mb() to ensure qhdr is updated in main memory
 	 * so that venus reads the updated header values
 	 */
 	mb();
 
-	*pb_tx_req_is_set = (queue->qhdr_tx_req == 1) ? 1 : 0;
+	*pb_tx_req_is_set = (READ_ONCE(queue->qhdr_tx_req) == 1) ? 1 : 0;
 
 	if ((msm_vidc_debug & VIDC_PKT) &&
 		!(queue->qhdr_type & HFI_Q_ID_CTRL_TO_HOST_DEBUG_Q)) {
