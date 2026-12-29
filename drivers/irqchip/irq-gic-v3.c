@@ -967,11 +967,16 @@ static void gic_cpu_sys_reg_init(void)
 	gic_write_grpen1(1);
 
 	/* Keep the RSS capability status in per_cpu variable */
-	per_cpu(has_rss, cpu) = !!(gic_read_ctlr() & ICC_CTLR_EL1_RSS);
+	WRITE_ONCE(per_cpu(has_rss, cpu), !!(gic_read_ctlr() & ICC_CTLR_EL1_RSS));
 
 	/* Check all the CPUs have capable of sending SGIs to other CPUs */
-	for_each_online_cpu(i) {
-		bool have_rss = per_cpu(has_rss, i) && per_cpu(has_rss, cpu);
+	for_each_possible_cpu(i) {
+		bool have_rss;
+
+		if (!cpu_online(i))
+			continue;
+		have_rss = READ_ONCE(per_cpu(has_rss, i)) &&
+			  READ_ONCE(per_cpu(has_rss, cpu));
 
 		need_rss |= MPIDR_RS(cpu_logical_map(i));
 		if (need_rss && (!have_rss))
