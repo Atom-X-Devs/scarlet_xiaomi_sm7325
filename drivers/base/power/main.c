@@ -1314,7 +1314,7 @@ static int __device_suspend_noirq(struct device *dev, pm_message_t state, bool a
 
 	dpm_wait_for_subordinate(dev, async);
 
-	if (async_error)
+	if (READ_ONCE(async_error))
 		goto Complete;
 
 	if (dev->power.syscore || dev->power.direct_complete)
@@ -1337,7 +1337,7 @@ static int __device_suspend_noirq(struct device *dev, pm_message_t state, bool a
 Run:
 	error = dpm_run_callback(callback, dev, state, info);
 	if (error) {
-		async_error = error;
+		WRITE_ONCE(async_error, error);
 		goto Complete;
 	}
 
@@ -1412,13 +1412,13 @@ static int dpm_noirq_suspend_devices(pm_message_t state)
 			list_move(&dev->power.entry, &dpm_noirq_list);
 		put_device(dev);
 
-		if (async_error)
+		if (READ_ONCE(async_error))
 			break;
 	}
 	mutex_unlock(&dpm_list_mtx);
 	async_synchronize_full();
 	if (!error)
-		error = async_error;
+		error = READ_ONCE(async_error);
 
 	if (error) {
 		suspend_stats.failed_suspend_noirq++;
@@ -1515,11 +1515,11 @@ static int __device_suspend_late(struct device *dev, pm_message_t state, bool as
 
 	dpm_wait_for_subordinate(dev, async);
 
-	if (async_error)
+	if (READ_ONCE(async_error))
 		goto Complete;
 
 	if (pm_wakeup_pending()) {
-		async_error = -EBUSY;
+		WRITE_ONCE(async_error, -EBUSY);
 		goto Complete;
 	}
 
@@ -1542,7 +1542,7 @@ static int __device_suspend_late(struct device *dev, pm_message_t state, bool as
 Run:
 	error = dpm_run_callback(callback, dev, state, info);
 	if (error) {
-		async_error = error;
+		WRITE_ONCE(async_error, error);
 		goto Complete;
 	}
 	dpm_propagate_wakeup_to_parent(dev);
@@ -1611,13 +1611,13 @@ int dpm_suspend_late(pm_message_t state)
 		}
 		put_device(dev);
 
-		if (async_error)
+		if (READ_ONCE(async_error))
 			break;
 	}
 	mutex_unlock(&dpm_list_mtx);
 	async_synchronize_full();
 	if (!error)
-		error = async_error;
+		error = READ_ONCE(async_error);
 	if (error) {
 		suspend_stats.failed_suspend_late++;
 		dpm_save_failed_step(SUSPEND_SUSPEND_LATE);
@@ -1717,7 +1717,7 @@ static int __device_suspend(struct device *dev, pm_message_t state, bool async)
 
 	dpm_wait_for_subordinate(dev, async);
 
-	if (async_error) {
+	if (READ_ONCE(async_error)) {
 		dev->power.direct_complete = false;
 		goto Complete;
 	}
@@ -1737,7 +1737,7 @@ static int __device_suspend(struct device *dev, pm_message_t state, bool async)
 
 	if (pm_wakeup_pending()) {
 		dev->power.direct_complete = false;
-		async_error = -EBUSY;
+		WRITE_ONCE(async_error, -EBUSY);
 		goto Complete;
 	}
 
@@ -1821,7 +1821,7 @@ static int __device_suspend(struct device *dev, pm_message_t state, bool async)
 
  Complete:
 	if (error)
-		async_error = error;
+		WRITE_ONCE(async_error, error);
 
 	complete_all(&dev->power.completion);
 	TRACE_SUSPEND(error);
@@ -1886,13 +1886,13 @@ int dpm_suspend(pm_message_t state)
 		if (!list_empty(&dev->power.entry))
 			list_move(&dev->power.entry, &dpm_suspended_list);
 		put_device(dev);
-		if (async_error)
+		if (READ_ONCE(async_error))
 			break;
 	}
 	mutex_unlock(&dpm_list_mtx);
 	async_synchronize_full();
 	if (!error)
-		error = async_error;
+		error = READ_ONCE(async_error);
 	if (error) {
 		suspend_stats.failed_suspend++;
 		dpm_save_failed_step(SUSPEND_SUSPEND);
@@ -2075,7 +2075,7 @@ EXPORT_SYMBOL_GPL(__suspend_report_result);
 int device_pm_wait_for_dev(struct device *subordinate, struct device *dev)
 {
 	dpm_wait(dev, subordinate->power.async_suspend);
-	return async_error;
+	return READ_ONCE(async_error);
 }
 EXPORT_SYMBOL_GPL(device_pm_wait_for_dev);
 
