@@ -240,8 +240,10 @@ static __always_inline bool ksu_sel_isspace(char c)
 static __always_inline bool ksu_memeq_ct(const char *a, const char *b, size_t len)
 {
 	unsigned char diff = 0;
-	for (size_t i = 0; i < len; i++)
+	for (size_t i = 0; i < len; i++) {
 		diff |= (unsigned char)(a[i] ^ b[i]);
+		OPTIMIZER_HIDE_VAR(diff);
+	}
 	return diff == 0;
 }
 
