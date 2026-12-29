@@ -5352,14 +5352,14 @@ static int other_inode_match(struct inode * inode, unsigned long ino,
 	struct other_inode *oi = (struct other_inode *) data;
 
 	if ((inode->i_ino != ino) ||
-	    (inode->i_state & (I_FREEING | I_WILL_FREE | I_NEW |
-			       I_DIRTY_INODE)) ||
-	    ((inode->i_state & I_DIRTY_TIME) == 0))
+	    (READ_ONCE(inode->i_state) & (I_FREEING | I_WILL_FREE | I_NEW |
+					  I_DIRTY_INODE)) ||
+	    ((READ_ONCE(inode->i_state) & I_DIRTY_TIME) == 0))
 		return 0;
 	spin_lock(&inode->i_lock);
-	if (((inode->i_state & (I_FREEING | I_WILL_FREE | I_NEW |
-				I_DIRTY_INODE)) == 0) &&
-	    (inode->i_state & I_DIRTY_TIME)) {
+	if (((READ_ONCE(inode->i_state) & (I_FREEING | I_WILL_FREE | I_NEW |
+					   I_DIRTY_INODE)) == 0) &&
+	    (READ_ONCE(inode->i_state) & I_DIRTY_TIME)) {
 		struct ext4_inode_info	*ei = EXT4_I(inode);
 
 		inode->i_state &= ~I_DIRTY_TIME;
