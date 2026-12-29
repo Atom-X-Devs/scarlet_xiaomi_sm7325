@@ -377,12 +377,38 @@ static __always_inline bool ksu_rule_buf_is_hidden(struct ksu_hide_buf *rule_buf
 	return matched;
 }
 
+static __always_inline void ksu_type_buf_pair_hits(struct ksu_hide_buf *type_buf,
+						   const char *src_ptr, size_t src_len,
+						   const char *tgt_ptr, size_t tgt_len,
+						   bool *src_hit, bool *tgt_hit)
+{
+	bool s_hit = false;
+	bool t_hit = false;
+
+	if (type_buf) {
+		size_t offset = 0;
+		while (type_buf->len > offset) {
+			const struct ksu_hide_entry *e = (const struct ksu_hide_entry *)(type_buf->data + offset);
+			if (src_ptr && src_len && e->len == src_len)
+				s_hit |= ksu_memeq_ct(src_ptr, e->name, src_len);
+			if (tgt_ptr && tgt_len && e->len == tgt_len)
+				t_hit |= ksu_memeq_ct(tgt_ptr, e->name, tgt_len);
+			offset += ksu_hide_entry_step(e->len);
+		}
+	}
+
+	*src_hit = s_hit;
+	*tgt_hit = t_hit;
+}
+
 static __always_inline bool ksu_type_pair_is_hidden(const char *src_ptr, size_t src_len,
 						    const char *tgt_ptr, size_t tgt_len)
 {
+	bool s_hit = false;
+	bool t_hit = false;
 	struct ksu_hide_buf *type_buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_type_list);
-	return ksu_type_buf_is_hidden(type_buf, src_ptr, src_len) ||
-	       ksu_type_buf_is_hidden(type_buf, tgt_ptr, tgt_len);
+	ksu_type_buf_pair_hits(type_buf, src_ptr, src_len, tgt_ptr, tgt_len, &s_hit, &t_hit);
+	return s_hit | t_hit;
 }
 
 static __always_inline void ksu_type_pair_hits(const char *src_ptr, size_t src_len,
@@ -390,8 +416,7 @@ static __always_inline void ksu_type_pair_hits(const char *src_ptr, size_t src_l
 					       bool *src_hit, bool *tgt_hit)
 {
 	struct ksu_hide_buf *type_buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_type_list);
-	*src_hit = ksu_type_buf_is_hidden(type_buf, src_ptr, src_len);
-	*tgt_hit = ksu_type_buf_is_hidden(type_buf, tgt_ptr, tgt_len);
+	ksu_type_buf_pair_hits(type_buf, src_ptr, src_len, tgt_ptr, tgt_len, src_hit, tgt_hit);
 }
 
 static __always_inline bool ksu_rule_pair_is_hidden(const char *src_ptr, size_t src_len,
@@ -439,12 +464,12 @@ static __always_inline bool ksu_sanitize_access_buf(char *str, size_t limit)
 	ksu_type_pair_hits(str + t1_off, t1_len, str + t2_off, t2_len, &hit1, &hit2);
 	bool hit_rule = ksu_rule_pair_is_hidden(str + t1_off, t1_len, str + t2_off, t2_len);
 
-	if (hit1)
-		ksu_corrupt_type_char(str + t1_off, true);
-	if (hit2 || hit_rule)
-		ksu_corrupt_type_char(str + t2_off, true);
+	if (t1_len)
+		ksu_corrupt_type_char(str + t1_off, hit1);
+	if (t2_len)
+		ksu_corrupt_type_char(str + t2_off, hit2 | hit_rule);
 
-	return hit1 || hit2 || hit_rule;
+	return hit1 | hit2 | hit_rule;
 }
 
 static __always_inline bool ksu_should_destroy_context(const char *str, size_t limit, const bool types_only)
