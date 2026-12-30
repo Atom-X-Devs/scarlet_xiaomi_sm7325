@@ -30,6 +30,7 @@ static void fuse_file_accessed(struct file *dst_file, struct file *src_file)
 {
 	struct inode *dst_inode;
 	struct inode *src_inode;
+	struct timespec64 dst_mtime, src_mtime, dst_ctime, src_ctime;
 
 	if (dst_file->f_flags & O_NOATIME)
 		return;
@@ -37,10 +38,14 @@ static void fuse_file_accessed(struct file *dst_file, struct file *src_file)
 	dst_inode = file_inode(dst_file);
 	src_inode = file_inode(src_file);
 
-	if ((!timespec64_equal(&dst_inode->i_mtime, &src_inode->i_mtime) ||
-	     !timespec64_equal(&dst_inode->i_ctime, &src_inode->i_ctime))) {
-		dst_inode->i_mtime = src_inode->i_mtime;
-		dst_inode->i_ctime = src_inode->i_ctime;
+	dst_mtime = inode_get_mtime(dst_inode);
+	src_mtime = inode_get_mtime(src_inode);
+	dst_ctime = inode_get_ctime(dst_inode);
+	src_ctime = inode_get_ctime(src_inode);
+	if (!timespec64_equal(&dst_mtime, &src_mtime) ||
+	    !timespec64_equal(&dst_ctime, &src_ctime)) {
+		inode_set_mtime_to_ts(dst_inode, src_mtime);
+		inode_set_ctime_to_ts(dst_inode, src_ctime);
 	}
 
 	touch_atime(&dst_file->f_path);
@@ -1058,6 +1063,7 @@ ssize_t fuse_backing_mmap(struct file *file, struct vm_area_struct *vma)
 	struct inode *fuse_inode = file_inode(file);
 	struct file *backing_file = ff->backing_file;
 	struct inode *backing_inode = file_inode(backing_file);
+	struct timespec64 fuse_mtime, backing_mtime, fuse_ctime, backing_ctime;
 
 	if (!backing_file->f_op->mmap)
 		return -ENODEV;
@@ -1073,12 +1079,14 @@ ssize_t fuse_backing_mmap(struct file *file, struct vm_area_struct *vma)
 	if (file->f_flags & O_NOATIME)
 		return ret;
 
-	if ((!timespec64_equal(&fuse_inode->i_mtime,
-			       &backing_inode->i_mtime) ||
-	     !timespec64_equal(&fuse_inode->i_ctime,
-			       &backing_inode->i_ctime))) {
-		fuse_inode->i_mtime = backing_inode->i_mtime;
-		fuse_inode->i_ctime = backing_inode->i_ctime;
+	fuse_mtime = inode_get_mtime(fuse_inode);
+	backing_mtime = inode_get_mtime(backing_inode);
+	fuse_ctime = inode_get_ctime(fuse_inode);
+	backing_ctime = inode_get_ctime(backing_inode);
+	if (!timespec64_equal(&fuse_mtime, &backing_mtime) ||
+	    !timespec64_equal(&fuse_ctime, &backing_ctime)) {
+		inode_set_mtime_to_ts(fuse_inode, backing_mtime);
+		inode_set_ctime_to_ts(fuse_inode, backing_ctime);
 	}
 	touch_atime(&file->f_path);
 
@@ -1942,14 +1950,15 @@ static void fuse_stat_to_attr(struct fuse_conn *fc, struct inode *inode,
 		struct kstat *stat, struct fuse_attr *attr)
 {
 	unsigned int blkbits;
+	struct timespec64 mtime, ctime;
 
 	/* see the comment in fuse_change_attributes() */
 	if (fc->writeback_cache && S_ISREG(inode->i_mode)) {
 		stat->size = i_size_read(inode);
-		stat->mtime.tv_sec = inode->i_mtime.tv_sec;
-		stat->mtime.tv_nsec = inode->i_mtime.tv_nsec;
-		stat->ctime.tv_sec = inode->i_ctime.tv_sec;
-		stat->ctime.tv_nsec = inode->i_ctime.tv_nsec;
+		mtime = inode_get_mtime(inode);
+		ctime = inode_get_ctime(inode);
+		stat->mtime = mtime;
+		stat->ctime = ctime;
 	}
 
 	attr->ino = stat->ino;

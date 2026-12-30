@@ -217,16 +217,20 @@ static ino_t fuse_squash_ino(u64 ino64)
 static void fuse_fill_attr_from_inode(struct fuse_attr *attr,
 				      const struct inode *inode)
 {
+	struct timespec64 atime = inode_get_atime(inode);
+	struct timespec64 mtime = inode_get_mtime(inode);
+	struct timespec64 ctime = inode_get_ctime(inode);
+
 	*attr = (struct fuse_attr){
 		.ino		= inode->i_ino,
 		.size		= inode->i_size,
 		.blocks		= inode->i_blocks,
-		.atime		= inode->i_atime.tv_sec,
-		.mtime		= inode->i_mtime.tv_sec,
-		.ctime		= inode->i_ctime.tv_sec,
-		.atimensec	= inode->i_atime.tv_nsec,
-		.mtimensec	= inode->i_mtime.tv_nsec,
-		.ctimensec	= inode->i_ctime.tv_nsec,
+		.atime		= atime.tv_sec,
+		.mtime		= mtime.tv_sec,
+		.ctime		= ctime.tv_sec,
+		.atimensec	= atime.tv_nsec,
+		.mtimensec	= mtime.tv_nsec,
+		.ctimensec	= ctime.tv_nsec,
 		.mode		= inode->i_mode,
 		.nlink		= inode->i_nlink,
 		.uid		= inode->i_uid.val,
@@ -260,14 +264,20 @@ void fuse_change_attributes_common(struct inode *inode, struct fuse_attr *attr,
 	attr->mtimensec = min_t(u32, attr->mtimensec, NSEC_PER_SEC - 1);
 	attr->ctimensec = min_t(u32, attr->ctimensec, NSEC_PER_SEC - 1);
 
-	inode->i_atime.tv_sec   = attr->atime;
-	inode->i_atime.tv_nsec  = attr->atimensec;
+	inode_set_atime_to_ts(inode, (struct timespec64) {
+		.tv_sec = attr->atime,
+		.tv_nsec = attr->atimensec,
+	});
 	/* mtime from server may be stale due to local buffered write */
 	if (!fc->writeback_cache || !S_ISREG(inode->i_mode)) {
-		inode->i_mtime.tv_sec   = attr->mtime;
-		inode->i_mtime.tv_nsec  = attr->mtimensec;
-		inode->i_ctime.tv_sec   = attr->ctime;
-		inode->i_ctime.tv_nsec  = attr->ctimensec;
+		inode_set_mtime_to_ts(inode, (struct timespec64) {
+			.tv_sec = attr->mtime,
+			.tv_nsec = attr->mtimensec,
+		});
+		inode_set_ctime_to_ts(inode, (struct timespec64) {
+			.tv_sec = attr->ctime,
+			.tv_nsec = attr->ctimensec,
+		});
 	}
 
 	if (attr->blksize != 0)

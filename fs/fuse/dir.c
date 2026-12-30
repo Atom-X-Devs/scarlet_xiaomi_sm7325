@@ -1054,7 +1054,7 @@ void fuse_flush_time_update(struct inode *inode)
 void fuse_update_ctime(struct inode *inode)
 {
 	if (!IS_NOCMTIME(inode)) {
-		inode->i_ctime = current_time(inode);
+		inode_set_ctime_to_ts(inode, current_time(inode));
 		mark_inode_dirty_sync(inode);
 		fuse_flush_time_update(inode);
 	}
@@ -1318,14 +1318,17 @@ void fuse_fillattr(struct inode *inode, struct fuse_attr *attr,
 {
 	unsigned int blkbits;
 	struct fuse_conn *fc = get_fuse_conn(inode);
+	struct timespec64 mtime, ctime;
 
 	/* see the comment in fuse_change_attributes() */
 	if (fc->writeback_cache && S_ISREG(inode->i_mode)) {
 		attr->size = i_size_read(inode);
-		attr->mtime = inode->i_mtime.tv_sec;
-		attr->mtimensec = inode->i_mtime.tv_nsec;
-		attr->ctime = inode->i_ctime.tv_sec;
-		attr->ctimensec = inode->i_ctime.tv_nsec;
+		mtime = inode_get_mtime(inode);
+		ctime = inode_get_ctime(inode);
+		attr->mtime = mtime.tv_sec;
+		attr->mtimensec = mtime.tv_nsec;
+		attr->ctime = ctime.tv_sec;
+		attr->ctimensec = ctime.tv_nsec;
 	}
 
 	stat->dev = inode->i_sb->s_dev;
