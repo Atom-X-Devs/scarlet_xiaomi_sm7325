@@ -162,9 +162,9 @@ static inline void set_inode_attr(struct inode *inode,
 {
 	inode->i_uid = attrs->ia_uid;
 	inode->i_gid = attrs->ia_gid;
-	inode->i_atime = timestamp_truncate(attrs->ia_atime, inode);
-	inode->i_mtime = timestamp_truncate(attrs->ia_mtime, inode);
-	inode->i_ctime = timestamp_truncate(attrs->ia_ctime, inode);
+	inode_set_atime_to_ts(inode, timestamp_truncate(attrs->ia_atime, inode));
+	inode_set_mtime_to_ts(inode, timestamp_truncate(attrs->ia_mtime, inode));
+	inode_set_ctime_to_ts(inode, timestamp_truncate(attrs->ia_ctime, inode));
 }
 
 static void kernfs_refresh_inode(struct kernfs_node *kn, struct inode *inode)
