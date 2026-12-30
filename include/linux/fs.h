@@ -775,6 +775,51 @@ struct inode {
 
 struct timespec64 timestamp_truncate(struct timespec64 t, struct inode *inode);
 
+static inline struct timespec64 inode_get_atime(const struct inode *inode)
+{
+	return (struct timespec64) {
+		.tv_sec = READ_ONCE(inode->i_atime.tv_sec),
+		.tv_nsec = READ_ONCE(inode->i_atime.tv_nsec),
+	};
+}
+
+static inline void inode_set_atime_to_ts(struct inode *inode,
+					 struct timespec64 ts)
+{
+	WRITE_ONCE(inode->i_atime.tv_sec, ts.tv_sec);
+	WRITE_ONCE(inode->i_atime.tv_nsec, ts.tv_nsec);
+}
+
+static inline struct timespec64 inode_get_mtime(const struct inode *inode)
+{
+	return (struct timespec64) {
+		.tv_sec = READ_ONCE(inode->i_mtime.tv_sec),
+		.tv_nsec = READ_ONCE(inode->i_mtime.tv_nsec),
+	};
+}
+
+static inline void inode_set_mtime_to_ts(struct inode *inode,
+					 struct timespec64 ts)
+{
+	WRITE_ONCE(inode->i_mtime.tv_sec, ts.tv_sec);
+	WRITE_ONCE(inode->i_mtime.tv_nsec, ts.tv_nsec);
+}
+
+static inline struct timespec64 inode_get_ctime(const struct inode *inode)
+{
+	return (struct timespec64) {
+		.tv_sec = READ_ONCE(inode->i_ctime.tv_sec),
+		.tv_nsec = READ_ONCE(inode->i_ctime.tv_nsec),
+	};
+}
+
+static inline void inode_set_ctime_to_ts(struct inode *inode,
+					 struct timespec64 ts)
+{
+	WRITE_ONCE(inode->i_ctime.tv_sec, ts.tv_sec);
+	WRITE_ONCE(inode->i_ctime.tv_nsec, ts.tv_nsec);
+}
+
 static inline unsigned int i_blocksize(const struct inode *node)
 {
 	return (1 << node->i_blkbits);
