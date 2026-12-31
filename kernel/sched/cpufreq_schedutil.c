@@ -235,15 +235,19 @@ static unsigned int get_next_freq(struct sugov_policy *sg_policy,
 	return l_freq;
 }
 
+static unsigned int dvfs_headroom_factor_little = SUGOV_DVFS_HEADROOM_FACTOR_LITTLE;
+static unsigned int dvfs_headroom_factor_mid = SUGOV_DVFS_HEADROOM_FACTOR_MID;
+static unsigned int dvfs_headroom_factor_prime = SUGOV_DVFS_HEADROOM_FACTOR_PRIME;
+
 static inline unsigned int sugov_dvfs_headroom_factor(unsigned int cpu)
 {
 	if (cpu <= 2)
-		return SUGOV_DVFS_HEADROOM_FACTOR_LITTLE;
+		return READ_ONCE(dvfs_headroom_factor_little);
 
 	if (cpu == 7)
-		return SUGOV_DVFS_HEADROOM_FACTOR_PRIME;
+		return READ_ONCE(dvfs_headroom_factor_prime);
 
-	return SUGOV_DVFS_HEADROOM_FACTOR_MID;
+	return READ_ONCE(dvfs_headroom_factor_mid);
 }
 
 static inline unsigned long sugov_apply_dvfs_headroom(unsigned long util,
@@ -639,8 +643,58 @@ rate_limit_us_store(struct gov_attr_set *attr_set, const char *buf, size_t count
 
 static struct governor_attr rate_limit_us = __ATTR_RW(rate_limit_us);
 
+static struct cpufreq_governor schedutil_gov;
+
+static void sugov_build_dvfs_headroom_lut(struct sugov_policy *sg_policy);
+
+static ssize_t sugov_headroom_factor_store(struct gov_attr_set *attr_set,
+					   unsigned int *factor_ptr,
+					   const char *buf, size_t count)
+{
+	struct sugov_policy *sg_policy;
+	unsigned int pct, val;
+
+	if (kstrtouint(buf, 10, &pct))
+		return -EINVAL;
+
+	if (pct > 100)
+		return -EINVAL;
+
+	val = SCHED_CAPACITY_SCALE +
+		DIV_ROUND_CLOSEST(pct * SCHED_CAPACITY_SCALE, 100);
+	WRITE_ONCE(*factor_ptr, val);
+
+	list_for_each_entry(sg_policy, &attr_set->policy_list, tunables_hook)
+		sugov_build_dvfs_headroom_lut(sg_policy);
+
+	return count;
+}
+
+#define SUGOV_HEADROOM_ATTR(name, var)					\
+static ssize_t name##_show(struct gov_attr_set *attr_set, char *buf)	\
+{									\
+	unsigned int factor = READ_ONCE(var);				\
+	unsigned int pct = DIV_ROUND_CLOSEST(				\
+		(factor - SCHED_CAPACITY_SCALE) * 100,			\
+		SCHED_CAPACITY_SCALE);					\
+	return sysfs_emit(buf, "%u\n", pct);				\
+}									\
+static ssize_t name##_store(struct gov_attr_set *attr_set,		\
+			    const char *buf, size_t count)		\
+{									\
+	return sugov_headroom_factor_store(attr_set, &var, buf, count);	\
+}									\
+static struct governor_attr name = __ATTR_RW(name)
+
+SUGOV_HEADROOM_ATTR(dvfs_headroom_little, dvfs_headroom_factor_little);
+SUGOV_HEADROOM_ATTR(dvfs_headroom_mid, dvfs_headroom_factor_mid);
+SUGOV_HEADROOM_ATTR(dvfs_headroom_prime, dvfs_headroom_factor_prime);
+
 static struct attribute *sugov_attrs[] = {
 	&rate_limit_us.attr,
+	&dvfs_headroom_little.attr,
+	&dvfs_headroom_mid.attr,
+	&dvfs_headroom_prime.attr,
 	NULL
 };
 ATTRIBUTE_GROUPS(sugov);
@@ -659,8 +713,6 @@ static struct kobj_type sugov_tunables_ktype = {
 };
 
 /********************** cpufreq governor interface *********************/
-
-static struct cpufreq_governor schedutil_gov;
 
 static void sugov_build_dvfs_headroom_lut(struct sugov_policy *sg_policy)
 {
