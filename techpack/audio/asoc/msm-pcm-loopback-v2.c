@@ -11,6 +11,7 @@
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
+#include <linux/compiler.h>
 #include <linux/dma-mapping.h>
 #include <sound/core.h>
 #include <sound/soc.h>
@@ -37,6 +38,8 @@ static const DECLARE_TLV_DB_LINEAR(loopback_rx_vol_gain, 0,
 
 struct msm_pcm_loopback {
 	struct snd_pcm_substream *playback_substream;
+	struct msm_adsp_event_queue *playback_event_queue;
+	struct msm_adsp_event_queue *capture_event_queue;
 	struct snd_pcm_substream *capture_substream;
 
 	int instance;
@@ -128,7 +131,10 @@ static void msm_pcm_loopback_event_handler(uint32_t opcode, uint32_t token,
 			return;
 		}
 
-		ret = msm_adsp_inform_mixer_ctl(rtd, payload);
+		ret = msm_adsp_inform_mixer_ctl(
+				substream->stream == SNDRV_PCM_STREAM_PLAYBACK ?
+				smp_load_acquire(&pcm->playback_event_queue) :
+				smp_load_acquire(&pcm->capture_event_queue), payload);
 		if (ret) {
 			pr_err("%s: failed to inform mixer ctl. err = %d\n",
 			__func__, ret);
@@ -408,7 +414,12 @@ static int msm_pcm_open(struct snd_pcm_substream *substream)
 			__func__, pcm->instance, substream->pcm->id);
 	runtime->private_data = pcm;
 
-	msm_adsp_init_mixer_ctl_pp_event_queue(substream->private_data);
+	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
+		msm_adsp_init_mixer_ctl_pp_event_queue(
+			substream->private_data, &pcm->playback_event_queue);
+	else
+		msm_adsp_init_mixer_ctl_pp_event_queue(
+			substream->private_data, &pcm->capture_event_queue);
 
 	mutex_unlock(&pcm->lock);
 
@@ -450,6 +461,7 @@ static int msm_pcm_close(struct snd_pcm_substream *substream)
 	struct snd_soc_pcm_runtime *rtd = snd_pcm_substream_chip(substream);
 	struct snd_soc_component *component =
 			snd_soc_rtdcom_lookup(rtd, DRV_NAME);
+	struct msm_adsp_event_queue **queuep;
 	int ret = 0, n;
 	bool found = false;
 
@@ -462,16 +474,21 @@ static int msm_pcm_close(struct snd_pcm_substream *substream)
 
 	dev_dbg(component->dev, "%s: end pcm call:%d\n",
 		__func__, substream->stream);
-	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
+	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
 		pcm->playback_start = 0;
-	else if (substream->stream == SNDRV_PCM_STREAM_CAPTURE)
+		queuep = &pcm->playback_event_queue;
+	} else {
 		pcm->capture_start = 0;
+		queuep = &pcm->capture_event_queue;
+	}
 
 	pcm->instance--;
 	if (!pcm->playback_start || !pcm->capture_start) {
 		dev_dbg(component->dev, "%s: end pcm call\n", __func__);
 		stop_pcm(pcm);
 	}
+
+	msm_adsp_clean_mixer_ctl_pp_event_queue(queuep);
 
 	if (!pcm->instance) {
 		mutex_lock(&loopback_session_lock);
@@ -496,7 +513,6 @@ static int msm_pcm_close(struct snd_pcm_substream *substream)
 		}
 		mutex_unlock(&loopback_session_lock);
 	}
-	msm_adsp_clean_mixer_ctl_pp_event_queue(substream->private_data);
 	mutex_unlock(&pcm->lock);
 	return ret;
 }
@@ -2237,28 +2253,22 @@ static int msm_pcm_add_audio_adsp_stream_callback_control(
 	}
 
 	snprintf(mixer_str, ctl_len, "%s %d", mixer_ctl_name, rtd->pcm->device);
-	fe_audio_adsp_callback_config_control[0].name = mixer_str;
 	fe_audio_adsp_callback_config_control[0].private_value =
 		rtd->dai_link->id;
 	pr_debug("%s: Registering new mixer ctl %s\n", __func__, mixer_str);
-	ret = snd_soc_add_component_controls(component,
-			fe_audio_adsp_callback_config_control,
-			ARRAY_SIZE(fe_audio_adsp_callback_config_control));
+	kctl = snd_soc_cnew(fe_audio_adsp_callback_config_control, NULL, mixer_str,
+				    component->name_prefix);
+	if (!kctl) {
+		ret = -ENOMEM;
+		goto free_mixer_str;
+	}
+	ret = snd_ctl_add(component->card->snd_card, kctl);
 	if (ret < 0) {
 		pr_err("%s: failed to add ctl %s. err = %d\n",
 			__func__, mixer_str, ret);
 		ret = -EINVAL;
 		goto free_mixer_str;
 	}
-
-	kctl = snd_soc_card_get_kcontrol(rtd->card, mixer_str);
-	if (!kctl) {
-		pr_err("%s: failed to get kctl %s.\n", __func__, mixer_str);
-		ret = -EINVAL;
-		goto free_mixer_str;
-	}
-
-	kctl->private_data = NULL;
 
 free_mixer_str:
 	kfree(mixer_str);

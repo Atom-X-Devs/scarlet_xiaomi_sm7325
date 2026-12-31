@@ -11,6 +11,7 @@
 #include <linux/wait.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
+#include <linux/compiler.h>
 #include <sound/core.h>
 #include <sound/soc.h>
 #include <sound/soc-dapm.h>
@@ -80,6 +81,7 @@ enum loopback_session_state {
 
 struct msm_transcode_loopback {
 	struct loopback_stream source;
+	struct msm_adsp_event_queue *event_queue;
 	struct loopback_stream sink;
 
 	struct snd_compr_caps source_compr_cap;
@@ -134,7 +136,8 @@ static void loopback_event_handler(uint32_t opcode,
 			return;
 		}
 
-		ret = msm_adsp_inform_mixer_ctl(rtd, payload);
+		ret = msm_adsp_inform_mixer_ctl(
+				smp_load_acquire(&trans->event_queue), payload);
 		if (ret) {
 			pr_err("%s: failed to inform mixer ctrl. err = %d\n",
 				__func__, ret);
@@ -252,7 +255,7 @@ static int msm_transcode_loopback_open(struct snd_compr_stream *cstream)
 			ret = -EINVAL;
 			goto exit;
 		}
-		msm_adsp_init_mixer_ctl_pp_event_queue(rtd);
+		msm_adsp_init_mixer_ctl_pp_event_queue(rtd, &trans->event_queue);
 	}
 
 	pr_debug("%s: num stream%d, stream name %s\n", __func__,
@@ -334,7 +337,7 @@ static int msm_transcode_loopback_free(struct snd_compr_stream *cstream)
 
 	if (cstream->direction == SND_COMPRESS_PLAYBACK) {
 		memset(&trans->sink, 0, sizeof(struct loopback_stream));
-		msm_adsp_clean_mixer_ctl_pp_event_queue(rtd);
+		msm_adsp_clean_mixer_ctl_pp_event_queue(&trans->event_queue);
 	} else if (cstream->direction == SND_COMPRESS_CAPTURE) {
 		memset(&trans->source, 0, sizeof(struct loopback_stream));
 	}
@@ -1331,28 +1334,22 @@ static int msm_transcode_stream_callback_control(
 	}
 
 	snprintf(mixer_str, ctl_len, "%s %d", mixer_ctl_name, rtd->pcm->device);
-	fe_loopback_callback_config_control[0].name = mixer_str;
 	fe_loopback_callback_config_control[0].private_value =
 					rtd->dai_link->id;
 	pr_debug("%s: Registering new mixer ctl %s\n", __func__, mixer_str);
-	ret = snd_soc_add_component_controls(component,
-			fe_loopback_callback_config_control,
-			ARRAY_SIZE(fe_loopback_callback_config_control));
+	kctl = snd_soc_cnew(fe_loopback_callback_config_control, NULL, mixer_str,
+				    component->name_prefix);
+	if (!kctl) {
+		ret = -ENOMEM;
+		goto free_mixer_str;
+	}
+	ret = snd_ctl_add(component->card->snd_card, kctl);
 	if (ret < 0) {
 		pr_err("%s: failed to add ctl %s. err = %d\n",
 			__func__, mixer_str, ret);
 		ret = -EINVAL;
 		goto free_mixer_str;
 	}
-
-	kctl = snd_soc_card_get_kcontrol(rtd->card, mixer_str);
-	if (!kctl) {
-		pr_err("%s: failed to get kctl %s.\n", __func__, mixer_str);
-		ret = -EINVAL;
-		goto free_mixer_str;
-	}
-
-	kctl->private_data = NULL;
 free_mixer_str:
 	kfree(mixer_str);
 done:

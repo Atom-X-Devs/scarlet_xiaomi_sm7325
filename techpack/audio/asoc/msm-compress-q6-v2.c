@@ -15,6 +15,7 @@
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
+#include <linux/compiler.h>
 #include <sound/core.h>
 #include <sound/soc.h>
 #include <sound/soc-dapm.h>
@@ -117,6 +118,7 @@ struct msm_compr_pdata {
 
 struct msm_compr_audio {
 	struct snd_compr_stream *cstream;
+	struct msm_adsp_event_queue *pp_event_queue;
 	struct snd_compr_caps compr_cap;
 	struct snd_compr_codec_caps codec_caps;
 	struct snd_compr_params codec_param;
@@ -928,7 +930,8 @@ static void compr_event_handler(uint32_t opcode,
 			return;
 		}
 
-		ret = msm_adsp_inform_mixer_ctl(rtd, payload);
+		ret = msm_adsp_inform_mixer_ctl(
+				smp_load_acquire(&prtd->pp_event_queue), payload);
 		if (ret) {
 			pr_err("%s: failed to inform mixer ctrl. err = %d\n",
 				__func__, ret);
@@ -1925,7 +1928,7 @@ static int msm_compr_playback_open(struct snd_compr_stream *cstream)
 		return -EINVAL;
 	}
 	pdata = snd_soc_component_get_drvdata(component);
-	if (pdata->is_in_use[rtd->dai_link->id] == true) {
+	if (smp_load_acquire(&pdata->is_in_use[rtd->dai_link->id])) {
 		pr_err("%s: %s is already in use, err: %d\n",
 			__func__, rtd->dai_link->cpus->dai_name, -EBUSY);
 		return -EBUSY;
@@ -2023,8 +2026,8 @@ static int msm_compr_playback_open(struct snd_compr_stream *cstream)
 	pr_debug("%s: session ID %d\n", __func__, prtd->audio_client->session);
 	prtd->audio_client->perf_mode = false;
 	prtd->session_id = prtd->audio_client->session;
-	msm_adsp_init_mixer_ctl_pp_event_queue(rtd);
-	pdata->is_in_use[rtd->dai_link->id] = true;
+	msm_adsp_init_mixer_ctl_pp_event_queue(rtd, &prtd->pp_event_queue);
+	smp_store_release(&pdata->is_in_use[rtd->dai_link->id], true);
 	return 0;
 }
 
@@ -2215,7 +2218,6 @@ static int msm_compr_playback_free(struct snd_compr_stream *cstream)
 	q6asm_audio_client_buf_free_contiguous(dir, ac);
 
 	q6asm_audio_client_free(ac);
-	msm_adsp_clean_mixer_ctl_pp_event_queue(soc_prtd);
 	if (pdata->audio_effects[soc_prtd->dai_link->id] != NULL) {
 		kfree(pdata->audio_effects[soc_prtd->dai_link->id]);
 		pdata->audio_effects[soc_prtd->dai_link->id] = NULL;
@@ -2227,11 +2229,12 @@ static int msm_compr_playback_free(struct snd_compr_stream *cstream)
 	if (pdata->ch_map[soc_prtd->dai_link->id]) {
 		pdata->ch_map[soc_prtd->dai_link->id]->set_ch_map = false;
 	}
-	pdata->is_in_use[soc_prtd->dai_link->id] = false;
-	kfree(prtd);
 	runtime->private_data = NULL;
 	mutex_unlock(&pdata->lock);
 
+	msm_adsp_clean_mixer_ctl_pp_event_queue(&prtd->pp_event_queue);
+	kfree(prtd);
+	smp_store_release(&pdata->is_in_use[soc_prtd->dai_link->id], false);
 	return 0;
 }
 
@@ -4773,28 +4776,22 @@ static int msm_compr_add_audio_adsp_stream_callback_control(
 	}
 
 	snprintf(mixer_str, ctl_len, "%s %d", mixer_ctl_name, rtd->pcm->device);
-	fe_audio_adsp_callback_config_control[0].name = mixer_str;
 	fe_audio_adsp_callback_config_control[0].private_value =
 					rtd->dai_link->id;
 	pr_debug("%s: Registering new mixer ctl %s\n", __func__, mixer_str);
-	ret = snd_soc_add_component_controls(component,
-			fe_audio_adsp_callback_config_control,
-			ARRAY_SIZE(fe_audio_adsp_callback_config_control));
+	kctl = snd_soc_cnew(fe_audio_adsp_callback_config_control, NULL, mixer_str,
+				    component->name_prefix);
+	if (!kctl) {
+		ret = -ENOMEM;
+		goto free_mixer_str;
+	}
+	ret = snd_ctl_add(component->card->snd_card, kctl);
 	if (ret < 0) {
 		pr_err("%s: failed to add ctl %s. err = %d\n",
 			__func__, mixer_str, ret);
 		ret = -EINVAL;
 		goto free_mixer_str;
 	}
-
-	kctl = snd_soc_card_get_kcontrol(rtd->card, mixer_str);
-	if (!kctl) {
-		pr_err("%s: failed to get kctl %s.\n", __func__, mixer_str);
-		ret = -EINVAL;
-		goto free_mixer_str;
-	}
-
-	kctl->private_data = NULL;
 
 free_mixer_str:
 	kfree(mixer_str);

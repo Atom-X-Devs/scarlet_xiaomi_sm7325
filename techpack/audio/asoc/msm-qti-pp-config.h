@@ -7,12 +7,16 @@
 #define _MSM_QTI_PP_H_
 
 #include <sound/soc.h>
+
+struct msm_adsp_event_queue;
 #define DSP_BIT_WIDTH_MIXER_CTL "ASM Bit Width"
 #ifdef CONFIG_QTI_PP
-int msm_adsp_inform_mixer_ctl(struct snd_soc_pcm_runtime *rtd,
+int msm_adsp_inform_mixer_ctl(struct msm_adsp_event_queue *queue,
 			uint32_t *payload);
-int msm_adsp_init_mixer_ctl_pp_event_queue(struct snd_soc_pcm_runtime *rtd);
-int msm_adsp_clean_mixer_ctl_pp_event_queue(struct snd_soc_pcm_runtime *rtd);
+int msm_adsp_init_mixer_ctl_pp_event_queue(struct snd_soc_pcm_runtime *rtd,
+			struct msm_adsp_event_queue **queuep);
+int msm_adsp_clean_mixer_ctl_pp_event_queue(
+			struct msm_adsp_event_queue **queuep);
 int msm_adsp_stream_cmd_info(struct snd_kcontrol *kcontrol,
 			struct snd_ctl_elem_info *uinfo);
 int msm_adsp_stream_callback_get(struct snd_kcontrol *kcontrol,
@@ -32,20 +36,21 @@ int msm_qti_pp_send_chmix_cfg_cmd(int port_id, int copp_idx,
 				  int out_channel_cnt, int *ch_wght_coeff,
 				  int session_type, int stream_type);
 #else /* CONFIG_QTI_PP */
-static inline int msm_adsp_inform_mixer_ctl(struct snd_soc_pcm_runtime *rtd,
-			uint32_t *payload)
+static inline int msm_adsp_inform_mixer_ctl(
+			struct msm_adsp_event_queue *queue, uint32_t *payload)
 {
 	return 0;
 }
 
 static inline int msm_adsp_init_mixer_ctl_pp_event_queue(
-			struct snd_soc_pcm_runtime *rtd)
+			struct snd_soc_pcm_runtime *rtd,
+			struct msm_adsp_event_queue **queuep)
 {
 	return 0;
 }
 
 static inline int msm_adsp_clean_mixer_ctl_pp_event_queue(
-			struct snd_soc_pcm_runtime *rtd)
+			struct msm_adsp_event_queue **queuep)
 {
 	return 0;
 }

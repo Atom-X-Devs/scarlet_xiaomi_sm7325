@@ -55,6 +55,8 @@ struct msm_audio_in_frame_info {
 #define CAPTURE_MAX_PERIOD_SIZE     122880
 #define CAPTURE_MIN_PERIOD_SIZE     120
 
+struct msm_adsp_event_queue;
+
 struct msm_audio {
 	struct snd_pcm_substream *substream;
 	unsigned int pcm_size;
@@ -63,6 +65,7 @@ struct msm_audio {
 	uint16_t source; /* Encoding source bit mask */
 
 	struct audio_client *audio_client;
+	struct msm_adsp_event_queue *pp_event_queue;
 
 	uint16_t session_id;
 

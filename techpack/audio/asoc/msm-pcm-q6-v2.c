@@ -16,6 +16,7 @@
 #include <linux/wait.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
+#include <linux/compiler.h>
 #include <sound/core.h>
 #include <sound/soc.h>
 #include <sound/soc-dapm.h>
@@ -459,7 +460,8 @@ static void event_handler(uint32_t opcode,
 			return;
 		}
 
-		ret = msm_adsp_inform_mixer_ctl(rtd, payload);
+		ret = msm_adsp_inform_mixer_ctl(
+				smp_load_acquire(&prtd->pp_event_queue), payload);
 		if (ret) {
 			pr_err("%s: failed to inform mixer ctl. err = %d\n",
 				__func__, ret);
@@ -1075,7 +1077,8 @@ static int msm_pcm_open(struct snd_pcm_substream *substream)
 	runtime->private_data = prtd;
 
 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
-		msm_adsp_init_mixer_ctl_pp_event_queue(soc_prtd);
+		msm_adsp_init_mixer_ctl_pp_event_queue(soc_prtd,
+						       &prtd->pp_event_queue);
 
 	/* Vote to update the Rx thread priority to RT Thread for playback */
 	if ((substream->stream == SNDRV_PCM_STREAM_PLAYBACK) &&
@@ -1245,10 +1248,10 @@ static int msm_pcm_playback_close(struct snd_pcm_substream *substream)
 	}
 	msm_pcm_routing_dereg_phy_stream(soc_prtd->dai_link->id,
 						SNDRV_PCM_STREAM_PLAYBACK);
-	msm_adsp_clean_mixer_ctl_pp_event_queue(soc_prtd);
-	kfree(prtd);
 	runtime->private_data = NULL;
 	mutex_unlock(&pdata->lock);
+	msm_adsp_clean_mixer_ctl_pp_event_queue(&prtd->pp_event_queue);
+	kfree(prtd);
 	return 0;
 }
 
@@ -1787,28 +1790,22 @@ static int msm_pcm_add_audio_adsp_stream_callback_control(
 	}
 
 	snprintf(mixer_str, ctl_len, "%s %d", mixer_ctl_name, rtd->pcm->device);
-	fe_audio_adsp_callback_config_control[0].name = mixer_str;
 	fe_audio_adsp_callback_config_control[0].private_value =
 		rtd->dai_link->id;
 	pr_debug("%s: Registering new mixer ctl %s\n", __func__, mixer_str);
-	ret = snd_soc_add_component_controls(component,
-			fe_audio_adsp_callback_config_control,
-			ARRAY_SIZE(fe_audio_adsp_callback_config_control));
+	kctl = snd_soc_cnew(fe_audio_adsp_callback_config_control, NULL, mixer_str,
+				    component->name_prefix);
+	if (!kctl) {
+		ret = -ENOMEM;
+		goto free_mixer_str;
+	}
+	ret = snd_ctl_add(component->card->snd_card, kctl);
 	if (ret < 0) {
 		pr_err("%s: failed to add ctl %s. err = %d\n",
 			__func__, mixer_str, ret);
 		ret = -EINVAL;
 		goto free_mixer_str;
 	}
-
-	kctl = snd_soc_card_get_kcontrol(rtd->card, mixer_str);
-	if (!kctl) {
-		pr_err("%s: failed to get kctl %s.\n", __func__, mixer_str);
-		ret = -EINVAL;
-		goto free_mixer_str;
-	}
-
-	kctl->private_data = NULL;
 
 free_mixer_str:
 	kfree(mixer_str);

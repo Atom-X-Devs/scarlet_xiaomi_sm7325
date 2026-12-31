@@ -6,7 +6,9 @@
 #include <linux/err.h>
 #include <linux/module.h>
 #include <linux/bitops.h>
+#include <linux/compiler.h>
 #include <linux/mutex.h>
+#include <linux/rwsem.h>
 #include <sound/control.h>
 #include <sound/tlv.h>
 #include <dsp/q6adm-v2.h>
@@ -1097,23 +1099,36 @@ static int msm_qti_pp_asphere_set(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
-int msm_adsp_init_mixer_ctl_pp_event_queue(struct snd_soc_pcm_runtime *rtd)
+#define DSP_STREAM_CALLBACK_DATA_SIZE \
+	sizeof(((struct snd_ctl_elem_value *)0)->value.bytes.data)
+
+struct msm_adsp_event_queue {
+	spinlock_t prtd_spin_lock;
+	struct list_head event_queue;
+	int event_count;
+	struct snd_card *card;
+	struct snd_ctl_elem_id id;
+};
+
+int msm_adsp_init_mixer_ctl_pp_event_queue(struct snd_soc_pcm_runtime *rtd,
+			struct msm_adsp_event_queue **queuep)
 {
 	struct snd_kcontrol *kctl;
+	struct msm_adsp_event_queue *queue;
 	struct snd_card *card = rtd->card->snd_card;
 	char mixer_str[SNDRV_CTL_ELEM_ID_NAME_MAXLEN];
 	int ret = -EINVAL;
-	struct dsp_stream_callback_prtd *kctl_prtd = NULL;
 
 	snprintf(mixer_str, sizeof(mixer_str), "%s %d",
 		 DSP_STREAM_CALLBACK, rtd->pcm->device);
 
-	kctl_prtd = kzalloc(sizeof(*kctl_prtd), GFP_KERNEL);
-	if (!kctl_prtd)
+	queue = kzalloc(sizeof(*queue), GFP_KERNEL);
+	if (!queue)
 		return -ENOMEM;
 
-	spin_lock_init(&kctl_prtd->prtd_spin_lock);
-	INIT_LIST_HEAD(&kctl_prtd->event_queue);
+	spin_lock_init(&queue->prtd_spin_lock);
+	INIT_LIST_HEAD(&queue->event_queue);
+	queue->card = card;
 
 	down_write(&card->controls_rwsem);
 	kctl = snd_soc_card_get_kcontrol_locked(rtd->card, mixer_str);
@@ -1128,159 +1143,108 @@ int msm_adsp_init_mixer_ctl_pp_event_queue(struct snd_soc_pcm_runtime *rtd)
 		goto unlock;
 	}
 
-	kctl->private_data = kctl_prtd;
+	queue->id = kctl->id;
+	kctl->private_data = queue;
 	ret = 0;
 
 unlock:
 	up_write(&card->controls_rwsem);
-	if (ret < 0)
-		kfree(kctl_prtd);
-	return ret;
-}
-
-int msm_adsp_clean_mixer_ctl_pp_event_queue(struct snd_soc_pcm_runtime *rtd)
-{
-	struct snd_kcontrol *kctl;
-	struct snd_card *card = rtd->card->snd_card;
-	char mixer_str[SNDRV_CTL_ELEM_ID_NAME_MAXLEN];
-	struct dsp_stream_callback_list *node, *n;
-	struct dsp_stream_callback_prtd *kctl_prtd;
-
-	snprintf(mixer_str, sizeof(mixer_str), "%s %d",
-		 DSP_STREAM_CALLBACK, rtd->pcm->device);
-
-	down_write(&card->controls_rwsem);
-	kctl = snd_soc_card_get_kcontrol_locked(rtd->card, mixer_str);
-	if (!kctl) {
-		up_write(&card->controls_rwsem);
-		pr_err("%s: failed to get kctl %s.\n", __func__, mixer_str);
-		return -EINVAL;
+	if (ret < 0) {
+		kfree(queue);
+		return ret;
 	}
 
-	kctl_prtd = kctl->private_data;
-	kctl->private_data = NULL;
-	up_write(&card->controls_rwsem);
-
-	if (kctl_prtd) {
-		list_for_each_entry_safe(node, n, &kctl_prtd->event_queue, list)
-			kfree(node);
-		kfree(kctl_prtd);
-	}
-
+	smp_store_release(queuep, queue);
 	return 0;
 }
 
-int msm_adsp_inform_mixer_ctl(struct snd_soc_pcm_runtime *rtd,
+int msm_adsp_clean_mixer_ctl_pp_event_queue(
+			struct msm_adsp_event_queue **queuep)
+{
+	struct msm_adsp_event_queue *queue;
+	struct snd_kcontrol *kctl;
+	struct dsp_stream_callback_list *node, *next;
+
+	queue = xchg(queuep, NULL);
+	if (!queue)
+		return 0;
+
+	down_write(&queue->card->controls_rwsem);
+	kctl = snd_ctl_find_id(queue->card, &queue->id);
+	if (kctl && kctl->private_data == queue)
+		kctl->private_data = NULL;
+	up_write(&queue->card->controls_rwsem);
+
+	list_for_each_entry_safe(node, next, &queue->event_queue, list)
+		kfree(node);
+
+	kfree(queue);
+	return 0;
+}
+
+int msm_adsp_inform_mixer_ctl(struct msm_adsp_event_queue *queue,
 			uint32_t *payload)
 {
-	/* adsp pp event notifier */
-	struct snd_kcontrol *kctl;
-	struct snd_ctl_elem_value control;
-	const char *deviceNo = "NN";
-	char *mixer_str = NULL;
-	int ctl_len = 0, ret = 0;
 	struct dsp_stream_callback_list *new_event;
-	struct dsp_stream_callback_list *oldest_event;
+	struct dsp_stream_callback_list *oldest_event, *next;
+	struct msm_adsp_event_data *event_data;
+	LIST_HEAD(drop_list);
 	unsigned long spin_flags = 0;
-	struct dsp_stream_callback_prtd *kctl_prtd = NULL;
-	struct msm_adsp_event_data *event_data = NULL;
-	const char *mixer_ctl_name = DSP_STREAM_CALLBACK;
-	struct snd_ctl_elem_info kctl_info;
+	uint32_t payload_len;
 
-	if (!rtd || !payload) {
+	if (unlikely(!queue || !payload)) {
 		pr_err("%s: %s is NULL\n", __func__,
-			(!rtd) ? "rtd" : "payload");
-		ret = -EINVAL;
-		goto done;
-	}
-
-	if (rtd->card->snd_card == NULL) {
-		pr_err("%s: snd_card is null.\n", __func__);
-		ret = -EINVAL;
-		goto done;
-	}
-
-	ctl_len = strlen(mixer_ctl_name) + 1 + strlen(deviceNo) + 1;
-	mixer_str = kzalloc(ctl_len, GFP_ATOMIC);
-	if (!mixer_str) {
-		ret = -EINVAL;
-		goto done;
-	}
-
-	snprintf(mixer_str, ctl_len, "%s %d", mixer_ctl_name,
-		rtd->pcm->device);
-	kctl = snd_soc_card_get_kcontrol(rtd->card, mixer_str);
-	kfree(mixer_str);
-	if (!kctl) {
-		pr_err("%s: failed to get kctl.\n", __func__);
-		ret = -EINVAL;
-		goto done;
+		       !queue ? "event queue" : "payload");
+		return -EINVAL;
 	}
 
 	event_data = (struct msm_adsp_event_data *)payload;
-	kctl->info(kctl, &kctl_info);
-
-	if (event_data->payload_len >
-		kctl_info.count - sizeof(struct msm_adsp_event_data)) {
-		pr_err("%s: payload length exceeds limit of %u bytes.\n",
-			__func__, kctl_info.count);
-		ret = -EINVAL;
-		goto done;
+	payload_len = event_data->payload_len;
+	if (unlikely(payload_len >
+		     DSP_STREAM_CALLBACK_DATA_SIZE -
+		     sizeof(struct msm_adsp_event_data))) {
+		pr_err("%s: payload length exceeds limit of %zu bytes.\n",
+		       __func__, DSP_STREAM_CALLBACK_DATA_SIZE);
+		return -EINVAL;
 	}
 
-	kctl_prtd = (struct dsp_stream_callback_prtd *)
-			kctl->private_data;
-	if (kctl_prtd == NULL) {
-		/* queue is not initialized */
-		ret = -EINVAL;
-		pr_err("%s: event queue is not initialized.\n", __func__);
-		goto done;
-	}
+	new_event = kmalloc(sizeof(*new_event) + payload_len, GFP_ATOMIC);
+	if (unlikely(!new_event))
+		return -ENOMEM;
 
-	new_event = kzalloc(sizeof(struct dsp_stream_callback_list)
-			+ event_data->payload_len,
-			GFP_ATOMIC);
-	if (new_event == NULL) {
-		ret = -ENOMEM;
-		goto done;
-	}
-	memcpy((void *)&new_event->event, (void *)payload,
-		   event_data->payload_len
-		   + sizeof(struct msm_adsp_event_data));
+	memcpy(&new_event->event, payload,
+	       sizeof(struct msm_adsp_event_data) + payload_len);
 
-	spin_lock_irqsave(&kctl_prtd->prtd_spin_lock, spin_flags);
-	while (kctl_prtd->event_count >= DSP_STREAM_CALLBACK_QUEUE_SIZE) {
+	spin_lock_irqsave(&queue->prtd_spin_lock, spin_flags);
+	while (unlikely(queue->event_count >= DSP_STREAM_CALLBACK_QUEUE_SIZE)) {
 		pr_debug("%s: queue of size %d is full. delete oldest one.\n",
-			__func__, DSP_STREAM_CALLBACK_QUEUE_SIZE);
-		oldest_event = list_first_entry(&kctl_prtd->event_queue,
-				struct dsp_stream_callback_list, list);
+			 __func__, DSP_STREAM_CALLBACK_QUEUE_SIZE);
+		oldest_event = list_first_entry(&queue->event_queue,
+					struct dsp_stream_callback_list, list);
+		list_move_tail(&oldest_event->list, &drop_list);
+		queue->event_count--;
+	}
+
+	list_add_tail(&new_event->list, &queue->event_queue);
+	queue->event_count++;
+	spin_unlock_irqrestore(&queue->prtd_spin_lock, spin_flags);
+
+	list_for_each_entry_safe(oldest_event, next, &drop_list, list) {
 		pr_debug("%s: event deleted: type %d length %d\n",
-			__func__, oldest_event->event.event_type,
-			oldest_event->event.payload_len);
-		list_del(&oldest_event->list);
-		kctl_prtd->event_count--;
+			 __func__, oldest_event->event.event_type,
+			 oldest_event->event.payload_len);
 		kfree(oldest_event);
 	}
 
-	list_add_tail(&new_event->list, &kctl_prtd->event_queue);
-	kctl_prtd->event_count++;
-	spin_unlock_irqrestore(&kctl_prtd->prtd_spin_lock, spin_flags);
-
-	control.id = kctl->id;
-	snd_ctl_notify(rtd->card->snd_card,
-			SNDRV_CTL_EVENT_MASK_INFO,
-			&control.id);
-
-done:
-	return ret;
+	snd_ctl_notify(queue->card, SNDRV_CTL_EVENT_MASK_INFO, &queue->id);
+	return 0;
 }
 
 int msm_adsp_stream_cmd_info(struct snd_kcontrol *kcontrol,
 			struct snd_ctl_elem_info *uinfo)
 {
 	uinfo->type = SNDRV_CTL_ELEM_TYPE_BYTES;
-	uinfo->count =
-		sizeof(((struct snd_ctl_elem_value *)0)->value.bytes.data);
+	uinfo->count = DSP_STREAM_CALLBACK_DATA_SIZE;
 
 	return 0;
 }
@@ -1288,54 +1252,46 @@ int msm_adsp_stream_cmd_info(struct snd_kcontrol *kcontrol,
 int msm_adsp_stream_callback_get(struct snd_kcontrol *kcontrol,
 			struct snd_ctl_elem_value *ucontrol)
 {
-	uint32_t payload_size = 0;
+	struct msm_adsp_event_queue *queue = kcontrol->private_data;
 	struct dsp_stream_callback_list *oldest_event;
 	unsigned long spin_flags = 0;
-	struct dsp_stream_callback_prtd *kctl_prtd = NULL;
-	int ret = 0;
+	uint32_t payload_size;
 
-	kctl_prtd = (struct dsp_stream_callback_prtd *)
-			kcontrol->private_data;
-	if (kctl_prtd == NULL) {
+	if (!queue) {
 		pr_debug("%s: ASM Stream PP event queue is not initialized.\n",
-			__func__);
-		ret = -EINVAL;
-		goto done;
+			 __func__);
+		return -EINVAL;
 	}
 
-	spin_lock_irqsave(&kctl_prtd->prtd_spin_lock, spin_flags);
-	pr_debug("%s: %d events in queue.\n", __func__, kctl_prtd->event_count);
-	if (list_empty(&kctl_prtd->event_queue)) {
+	spin_lock_irqsave(&queue->prtd_spin_lock, spin_flags);
+	pr_debug("%s: %d events in queue.\n", __func__, queue->event_count);
+	if (list_empty(&queue->event_queue)) {
 		pr_err("%s: ASM Stream PP event queue is empty.\n", __func__);
-		ret = -EINVAL;
-		spin_unlock_irqrestore(&kctl_prtd->prtd_spin_lock, spin_flags);
-		goto done;
+		spin_unlock_irqrestore(&queue->prtd_spin_lock, spin_flags);
+		return -EINVAL;
 	}
 
-	oldest_event = list_first_entry(&kctl_prtd->event_queue,
-			struct dsp_stream_callback_list, list);
+	oldest_event = list_first_entry(&queue->event_queue,
+					struct dsp_stream_callback_list, list);
 	list_del(&oldest_event->list);
-	kctl_prtd->event_count--;
-	spin_unlock_irqrestore(&kctl_prtd->prtd_spin_lock, spin_flags);
+	queue->event_count--;
+	spin_unlock_irqrestore(&queue->prtd_spin_lock, spin_flags);
 
 	payload_size = oldest_event->event.payload_len;
 	pr_debug("%s: event fetched: type %d length %d\n",
-			__func__, oldest_event->event.event_type,
-			oldest_event->event.payload_len);
+		 __func__, oldest_event->event.event_type, payload_size);
 	memcpy(ucontrol->value.bytes.data, &oldest_event->event,
-		sizeof(struct msm_adsp_event_data) + payload_size);
+	       sizeof(struct msm_adsp_event_data) + payload_size);
 	kfree(oldest_event);
 
-done:
-	return ret;
+	return 0;
 }
 
 int msm_adsp_stream_callback_info(struct snd_kcontrol *kcontrol,
 			struct snd_ctl_elem_info *uinfo)
 {
 	uinfo->type = SNDRV_CTL_ELEM_TYPE_BYTES;
-	uinfo->count =
-		sizeof(((struct snd_ctl_elem_value *)0)->value.bytes.data);
+	uinfo->count = DSP_STREAM_CALLBACK_DATA_SIZE;
 
 	return 0;
 }
