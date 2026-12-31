@@ -1100,112 +1100,74 @@ static int msm_qti_pp_asphere_set(struct snd_kcontrol *kcontrol,
 int msm_adsp_init_mixer_ctl_pp_event_queue(struct snd_soc_pcm_runtime *rtd)
 {
 	struct snd_kcontrol *kctl;
-	const char *deviceNo = "NN";
-	char *mixer_str = NULL;
-	int ctl_len = 0, ret = 0;
-	const char *mixer_ctl_name = DSP_STREAM_CALLBACK;
+	struct snd_card *card = rtd->card->snd_card;
+	char mixer_str[SNDRV_CTL_ELEM_ID_NAME_MAXLEN];
+	int ret = -EINVAL;
 	struct dsp_stream_callback_prtd *kctl_prtd = NULL;
 
-	if (!rtd) {
-		pr_err("%s: rtd is NULL\n", __func__);
-		ret = -EINVAL;
-		goto done;
-	}
+	snprintf(mixer_str, sizeof(mixer_str), "%s %d",
+		 DSP_STREAM_CALLBACK, rtd->pcm->device);
 
-	ctl_len = strlen(mixer_ctl_name) + 1 + strlen(deviceNo) + 1;
-	mixer_str = kzalloc(ctl_len, GFP_KERNEL);
-	if (!mixer_str) {
-		ret = -EINVAL;
-		goto done;
-	}
-
-	snprintf(mixer_str, ctl_len, "%s %d", mixer_ctl_name,
-		rtd->pcm->device);
-	kctl = snd_soc_card_get_kcontrol(rtd->card, mixer_str);
-	kfree(mixer_str);
-	if (!kctl) {
-		pr_err("%s: failed to get kctl.\n", __func__);
-		ret = -EINVAL;
-		goto done;
-	}
-
-	if (kctl->private_data != NULL) {
-		pr_err("%s: kctl_prtd is not NULL at initialization.\n",
-			__func__);
-		return -EINVAL;
-	}
-
-	kctl_prtd = kzalloc(sizeof(struct dsp_stream_callback_prtd),
-			GFP_KERNEL);
-	if (!kctl_prtd) {
-		ret = -ENOMEM;
-		goto done;
-	}
+	kctl_prtd = kzalloc(sizeof(*kctl_prtd), GFP_KERNEL);
+	if (!kctl_prtd)
+		return -ENOMEM;
 
 	spin_lock_init(&kctl_prtd->prtd_spin_lock);
 	INIT_LIST_HEAD(&kctl_prtd->event_queue);
-	kctl_prtd->event_count = 0;
-	kctl->private_data = kctl_prtd;
 
-done:
+	down_write(&card->controls_rwsem);
+	kctl = snd_soc_card_get_kcontrol_locked(rtd->card, mixer_str);
+	if (!kctl) {
+		pr_err("%s: failed to get kctl %s.\n", __func__, mixer_str);
+		goto unlock;
+	}
+
+	if (kctl->private_data) {
+		pr_err("%s: event queue is already initialized.\n", __func__);
+		ret = -EBUSY;
+		goto unlock;
+	}
+
+	kctl->private_data = kctl_prtd;
+	ret = 0;
+
+unlock:
+	up_write(&card->controls_rwsem);
+	if (ret < 0)
+		kfree(kctl_prtd);
 	return ret;
 }
 
 int msm_adsp_clean_mixer_ctl_pp_event_queue(struct snd_soc_pcm_runtime *rtd)
 {
 	struct snd_kcontrol *kctl;
-	const char *deviceNo = "NN";
-	char *mixer_str = NULL;
-	int ctl_len = 0, ret = 0;
+	struct snd_card *card = rtd->card->snd_card;
+	char mixer_str[SNDRV_CTL_ELEM_ID_NAME_MAXLEN];
 	struct dsp_stream_callback_list *node, *n;
-	unsigned long spin_flags;
-	const char *mixer_ctl_name = DSP_STREAM_CALLBACK;
-	struct dsp_stream_callback_prtd *kctl_prtd = NULL;
+	struct dsp_stream_callback_prtd *kctl_prtd;
 
-	if (!rtd) {
-		pr_err("%s: rtd is NULL\n", __func__);
-		ret = -EINVAL;
-		goto done;
-	}
+	snprintf(mixer_str, sizeof(mixer_str), "%s %d",
+		 DSP_STREAM_CALLBACK, rtd->pcm->device);
 
-	ctl_len = strlen(mixer_ctl_name) + 1 + strlen(deviceNo) + 1;
-	mixer_str = kzalloc(ctl_len, GFP_KERNEL);
-	if (!mixer_str) {
-		ret = -EINVAL;
-		goto done;
-	}
-
-	snprintf(mixer_str, ctl_len, "%s %d", mixer_ctl_name,
-		rtd->pcm->device);
-	kctl = snd_soc_card_get_kcontrol(rtd->card, mixer_str);
-	kfree(mixer_str);
+	down_write(&card->controls_rwsem);
+	kctl = snd_soc_card_get_kcontrol_locked(rtd->card, mixer_str);
 	if (!kctl) {
-		pr_err("%s: failed to get kctl.\n", __func__);
-		ret = -EINVAL;
-		goto done;
+		up_write(&card->controls_rwsem);
+		pr_err("%s: failed to get kctl %s.\n", __func__, mixer_str);
+		return -EINVAL;
 	}
 
-	kctl_prtd = (struct dsp_stream_callback_prtd *)
-			kctl->private_data;
-	if (kctl_prtd != NULL) {
-		spin_lock_irqsave(&kctl_prtd->prtd_spin_lock, spin_flags);
-		/* clean the queue */
-		list_for_each_entry_safe(node, n,
-				&kctl_prtd->event_queue, list) {
-			list_del(&node->list);
-			kctl_prtd->event_count--;
-			pr_debug("%s: %d remaining events after del.\n",
-				__func__, kctl_prtd->event_count);
-			kfree(node);
-		}
-		spin_unlock_irqrestore(&kctl_prtd->prtd_spin_lock, spin_flags);
-	}
-
-	kfree(kctl_prtd);
+	kctl_prtd = kctl->private_data;
 	kctl->private_data = NULL;
+	up_write(&card->controls_rwsem);
 
-done:
-	return ret;
+	if (kctl_prtd) {
+		list_for_each_entry_safe(node, n, &kctl_prtd->event_queue, list)
+			kfree(node);
+		kfree(kctl_prtd);
+	}
+
+	return 0;
 }
 
 int msm_adsp_inform_mixer_ctl(struct snd_soc_pcm_runtime *rtd,
