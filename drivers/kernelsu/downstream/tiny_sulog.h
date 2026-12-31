@@ -50,9 +50,9 @@ static inline uint32_t boottime_s_get(void)
 	ktime_t boottime_kt = ktime_get_boottime();
 
 #ifdef CONFIG_64BIT 
-	uint64_t boottime_s = *(uint64_t *)&boottime_kt / 1000000000;
+	uint64_t boottime_s = reinterpret_as(uint64_t, boottime_kt) / 1000000000;
 #else
-	uint64_t boottime_s = *(uint64_t *)&boottime_kt;
+	uint64_t boottime_s = reinterpret_as(uint64_t, boottime_kt);
 	do_div(boottime_s, 1000000000);
 #endif
 

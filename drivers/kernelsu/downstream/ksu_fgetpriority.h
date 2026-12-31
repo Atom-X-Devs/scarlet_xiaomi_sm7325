@@ -124,41 +124,48 @@ static __always_inline bool getpriority_should_swap(uid_t who)
 	return true;
 }
 
-static void *find_user_fn __read_mostly = nullptr;
-static __nocfi struct user_struct *fgetpriority_find_user(kuid_t uid)
+asmlinkage struct user_struct *find_user_pre(kuid_t uid)
 {
 	uid_t invalid = -1;
 	if (getpriority_should_swap(reinterpret_as(uid_t, uid)))
 		uid = reinterpret_as(kuid_t, invalid);
 
-	return reinterpret_fptr(fgetpriority_find_user, find_user_fn)(uid);
+	extern typeof(find_user_pre) find_user;
+	return find_user(uid);
 }
 
-static int fgetpriority_init(void *data)
+static void fgetpriority_init(void)
 {
 	gp_zero_bitmap();
 	pr_info("fgetpriority: bitmap prepared at: 0x%lx, %u / %u bytes\n", (uintptr_t)gp_package_bitmap, gp_alloc_size, sizeof(bitmap_buf));
 
-	uintptr_t target = kallsyms_lookup_retry("find_user");
-	if (!target)
-		return 0;
-
-	patch_ptr_slot_kick_cpu((void **)&find_user_fn, (void *)target);
-
-	extern char _stext[], _etext[];
-	const uintptr_t start_p = (uintptr_t)_stext;
-	const uintptr_t end_p = (uintptr_t)_etext;
-	const ptrdiff_t depth = (ptrdiff_t)end_p - (ptrdiff_t)start_p;
-
-	int ret = arm64_b_or_bl_patch(start_p, depth, target, (uintptr_t)&fgetpriority_find_user);
-	if (ret == -ERANGE) {
-		uintptr_t trampoline = create_landing_pad_kernel((uintptr_t)&fgetpriority_find_user);
-		if (!!trampoline) ret = arm64_b_or_bl_patch(start_p, depth, target, trampoline);
+	uintptr_t symbol_addr = kallsyms_lookup_retry("find_user");
+	if (!symbol_addr) {
+		pr_info("fgetpriority: find_user not found!\n");
+		return;
 	}
-	if (!ret)
-		pr_info("fgetpriority: init ok!\n");
 
-	return 0;
+#define KSU_SYS_NAME(name)	__stringify(KSU_SYS_PREFIX(name))
+	const char *callsites[] = {
+		KSU_SYS_NAME(getpriority),
+		KSU_SYS_NAME(setpriority),
+		KSU_SYS_NAME(ioprio_set),
+		KSU_SYS_NAME(ioprio_get),
+	};
+#undef KSU_SYS_NAME
+
+	int ret = 0;
+	uintptr_t trampoline = 0x0;
+	for (int i = 0; i < countof(callsites); i++) {
+		uintptr_t target_callsite = kallsyms_lookup_retry(callsites[i]);
+		if (!target_callsite)
+			continue;
+		ret = arm64_branch_patch_trampolined_reusable(&trampoline, target_callsite, symbol_addr, (uintptr_t)&find_user_pre);
+		if (ret)
+			break;
+	}
+
+	pr_info("fgetpriority: init done! ret: %d\n", ret);
 }
 
 #endif // __KSU_H_GETPRIORITY_FILTER

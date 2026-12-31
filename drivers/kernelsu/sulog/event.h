@@ -14,14 +14,14 @@ int ksu_sulog_emit_grant_root(int retval, __u32 uid, __u32 euid, gfp_t gfp);
 
 struct ksu_event_queue *ksu_sulog_get_queue(void);
 
-static noinline void do_ksu_sulog_emit_sucompat_pre(const char *filename_kernel, const char __user *filename_user, void ***argv)
+static void do_ksu_sulog_emit_sucompat_pre(const char *filename_kernel, const char __user *filename_user, void ***argv)
 {
 	const char __user *const __user *argv_user = (const char __user *const __user *)*argv;
 	struct ksu_sulog_pending_event *pending_root_execve = ksu_sulog_capture_root_execve(filename_kernel, filename_user, argv_user, GFP_KERNEL);
 	ksu_sulog_emit_pending(pending_root_execve, 0, GFP_KERNEL);
 }
 
-static noinline void do_ksu_sulog_emit_sucompat_post(const char *filename_kernel, const char __user *filename_user, void ***argv)
+static void do_ksu_sulog_emit_sucompat_post(const char *filename_kernel, const char __user *filename_user, void ***argv)
 {
 	const char __user *const __user *argv_user = (const char __user *const __user *)*argv;
 	struct ksu_sulog_pending_event *pending_sucompat = ksu_sulog_capture_sucompat(filename_kernel, filename_user, argv_user, GFP_KERNEL);
@@ -42,8 +42,8 @@ static __always_inline void ksu_sulog_emit_sucompat_post(const char *filename_ke
 		do_ksu_sulog_emit_sucompat_post(filename_kernel, filename_user, argv);
 }
 
-static inline void ksu_sulog_branch_enable() { static_branch_enable(&ksu_sulog_key); smp_mb(); }
-static inline void ksu_sulog_branch_disable() { static_branch_disable(&ksu_sulog_key); smp_mb(); }
+static void ksu_sulog_branch_enable() { static_branch_enable(&ksu_sulog_key); smp_mb(); }
+static void ksu_sulog_branch_disable() { static_branch_disable(&ksu_sulog_key); smp_mb(); }
 
 #else /* !KSU_CAN_USE_JUMP_LABEL */
 static bool ksu_sulog_enabled __read_mostly;
@@ -60,8 +60,8 @@ static __always_inline void ksu_sulog_emit_sucompat_post(const char *filename_ke
 		do_ksu_sulog_emit_sucompat_post(filename_kernel, filename_user, argv);
 }
 
-static inline void ksu_sulog_branch_enable() { } // no-op
-static inline void ksu_sulog_branch_disable() { } // no-op
+static void ksu_sulog_branch_enable() { } // no-op
+static void ksu_sulog_branch_disable() { } // no-op
 
 #endif  /* !KSU_CAN_USE_JUMP_LABEL */
 

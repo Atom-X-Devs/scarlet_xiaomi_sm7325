@@ -19,7 +19,7 @@ void on_post_fs_data(void)
 	// retry forced features which failed at second stage
 	ksu_feature_apply_forced();
 #ifdef KSU_CAN_USE_FGETPRIORITY
-	kthread_run(fgetpriority_init, nullptr, "kthread");
+	fgetpriority_init();
 #endif
 #ifdef CONFIG_KSU_HOSTSREDIRECT
 	ksu_hostsredirect_init();

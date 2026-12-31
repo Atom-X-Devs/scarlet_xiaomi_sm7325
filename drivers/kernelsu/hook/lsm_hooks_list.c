@@ -51,7 +51,7 @@ static __nocfi int ksu_bprm_set_creds(struct linux_binprm *bprm)
 		goto capability_fn;
 
 	pr_info("bprm_set_creds: escape init executing %s with pid: %d\n", bprm->filename, current->pid);
-	escape_to_root_forced(); // give this context all permissions
+	escape_to_root_for_init();
 
 capability_fn:
 	return reinterpret_fptr(ksu_bprm_set_creds, bprm_set_creds_fn)(bprm);
@@ -266,9 +266,8 @@ do {												\
 
 static int ksu_restore_file_permission(void *data)
 {
-	set_user_nice(current, 19); // low prio
-	while (READ_ONCE(ksu_vfs_read_hook))
-		msleep(5000);
+	if (READ_ONCE(ksu_vfs_read_hook))
+		return -EAGAIN;
 	LSM_HACK_RESTORE(file_permission);
 	return 0;
 }
@@ -276,9 +275,8 @@ static int ksu_restore_file_permission(void *data)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
 static int ksu_restore_bprm_set_creds(void *data)
 {
-	set_user_nice(current, 19); // low prio
-	while (!READ_ONCE(ksu_boot_completed))
-		msleep(10000);
+	if (!READ_ONCE(ksu_boot_completed))
+		return -EAGAIN;
 	LSM_HACK_RESTORE(bprm_set_creds);
 	return 0;
 }
@@ -301,12 +299,12 @@ static __init void ksu_lsm_hook_init(void)
 
 #if !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 	LSM_HACK_INIT(file_permission, ksu_file_permission);
-	kthread_run(ksu_restore_file_permission, NULL, "kthread");
+	kworker_poll(ksu_restore_file_permission, nullptr, 5000);
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
 	LSM_HACK_INIT(bprm_set_creds, ksu_bprm_set_creds);
-	kthread_run(ksu_restore_bprm_set_creds, NULL, "kthread");
+	kworker_poll(ksu_restore_bprm_set_creds, nullptr, 10000);
 #endif
 
 }

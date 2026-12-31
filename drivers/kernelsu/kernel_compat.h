@@ -19,6 +19,16 @@
 #include "external/linux_hashtable.h"
 #endif
 
+/**
+ * this was 'if (1)', like zfs does.
+ * however, 'break;' becomes weird with it. 
+ */
+// context: torvalds/linux 67c54d1d730a8b7a43f2560dcea9b7dc95fba1cd
+// related: https://thephd.dev/c2y-hitting-the-ground-running#n3370-1
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0) && !defined(scoped_with_init_fs)
+#define scoped_with_init_fs()	scope_once()
+#endif
+
 #ifndef READ_ONCE
 #define READ_ONCE(x) (*(const volatile typeof(x) __may_alias *)&(x))
 #endif
@@ -29,19 +39,6 @@
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0) && !defined(smp_store_release)
 #define smp_store_release(p, v)	do { smp_mb(); WRITE_ONCE(*p, v); } while (0)
-#endif
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 5, 0)
-static void __do_nothing(void *unused) { };
-__weak void kick_all_cpus_sync(void)
-{
-	smp_mb();
-	smp_call_function(__do_nothing, nullptr, 1);
-}
-#endif
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 1, 0)
-#define memzero_explicit(ptr, count)	memset_explicit(ptr, 0, count)
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0)
@@ -57,6 +54,7 @@ static void *kvmalloc_compat(size_t bytes, gfp_t flags)
 	return vmalloc(bytes);
 }
 #define kvmalloc kvmalloc_compat
+#define kvzalloc(size, flags)	({ kvmalloc_compat(size, flags | __GFP_ZERO); })
 
 static void *kvmalloc_array_compat(size_t n, size_t size, gfp_t flags)
 {
@@ -68,28 +66,21 @@ static void *kvmalloc_array_compat(size_t n, size_t size, gfp_t flags)
 }
 #define kvmalloc_array kvmalloc_array_compat
 
-static void kvfree_compat(const void *buf)
+__weak void kvfree(const void *addr)
 {
-	if (is_vmalloc_addr(buf))
-		vfree(buf);
+	if (is_vmalloc_addr(addr))
+		vfree(addr);
 	else
-		kfree(buf);
+		kfree(addr);
 }
-#define kvfree kvfree_compat
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 18, 0)
 #define kvcalloc(n, size, flags)	({ kvmalloc_array(n, size, flags | __GFP_ZERO); })
 #endif
 
-/**
- * this was 'if (1)', like zfs does.
- * however, 'break;' becomes weird with it. 
- */
-// context: torvalds/linux 67c54d1d730a8b7a43f2560dcea9b7dc95fba1cd
-// related: https://thephd.dev/c2y-hitting-the-ground-running#n3370-1
-#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0) && !defined(scoped_with_init_fs)
-#define scoped_with_init_fs()	scope_once()
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 1, 0)
+#define memzero_explicit(ptr, count)	memset_explicit(ptr, 0, count)
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0) // probe_kernel_read
@@ -297,17 +288,17 @@ __weak int path_mount(const char *dev_name, struct path *path, const char *type_
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0) && !defined(cpu_hotplug_disable)
 static void cpu_hotplug_disable_compat(void)
 {
+	extern void cpu_hotplug_disable(void) __weak;
+	if (!!cpu_hotplug_disable) {
+		cpu_hotplug_disable();
+		return;
+	}
 	extern void cpu_hotplug_disable_before_freeze(void) __weak;
 	if (!!cpu_hotplug_disable_before_freeze) {
 		cpu_hotplug_disable_before_freeze();
 		return;
 	}
 
-	extern void cpu_hotplug_disable(void) __weak;
-	if (!!cpu_hotplug_disable) {
-		cpu_hotplug_disable();
-		return;
-	}
 }
 #define cpu_hotplug_disable()	cpu_hotplug_disable_compat()
 #endif
@@ -429,7 +420,7 @@ static ssize_t strscpy_compat(char *restrict dest, const char *restrict src, siz
 	if (!count)
 		return -E2BIG;
 
-	for (size_t i = 0; i < count; i++) {
+	for (ssize_t i = 0; i < count; i++) {
 		char a = src[i];
 		dest[i] = a;
 
@@ -459,16 +450,17 @@ static ssize_t strscpy_pad_compat(char *dest, const char *src, size_t count)
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 16, 0)
 // https://elixir.bootlin.com/linux/v3.16/source/lib/string.c#L305
-__weak char *strchrnul(const char *s, int c)
+static char *strchrnul_compat(const char *s, int c)
 {
 	while (*s && *s != (char)c)
 		s++;
 	return (char *)s;
 }
+#define strchrnul strchrnul_compat
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 18, 0)
-__weak char *bin2hex(char *dst, const void *src, size_t count)
+static char *bin2hex_compat(char *dst, const void *src, size_t count)
 {
 	const unsigned char *_src = src;
 	while (count--) {
@@ -477,18 +469,27 @@ __weak char *bin2hex(char *dst, const void *src, size_t count)
 	}
 	return dst;
 }
+#define bin2hex bin2hex_compat
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 16, 0)
 static __always_inline struct file *anon_inode_getfile_unqual(const char *name,
-				const struct file_operations *fops,
-				void *priv, int flags)
+				void *fops, void *priv, int flags)
 {
+	// unquals fops
 	// mostly an issue on 3.x/4.x with strict compilers, but this is actually < 5.16 
 	// using a function rather than chained macros keeps type-checking
-	return anon_inode_getfile(name, (void *)fops, priv, flags);
+	return anon_inode_getfile(name, fops, priv, flags);
 }
 #define anon_inode_getfile	anon_inode_getfile_unqual
+
+static __always_inline int anon_inode_getfd_unqual(const char *name,
+				void *fops, void *priv, int flags)
+{
+	// unquals fops
+	return anon_inode_getfd(name, fops, priv, flags);
+}
+#define anon_inode_getfd	anon_inode_getfd_unqual
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
@@ -540,7 +541,7 @@ static __always_inline u32 current_sid_compat(void)
 	const struct task_security_struct_compat *tsec = (void *)selinux_cred(current_cred());
 	return tsec->sid; // ((uint32_t *)tsec)[1];
 }
-#define current_sid	current_sid_compat
+#define current_sid()	current_sid_compat()
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
@@ -549,7 +550,7 @@ __weak void groups_sort(struct group_info *group_info) { } // no-op
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 7, 0)
 #define u64_to_user_ptr(ptr)	({ reinterpret_as(void __user *, ptr); })
-#endif
+#endif // LE only
 
 #ifndef U16_MAX
 #define	U16_MAX		((u16)(~0U))
@@ -582,7 +583,17 @@ __weak void groups_sort(struct group_info *group_info) { } // no-op
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 17, 0)
-#define ktime_get_ns() ({ ktime_to_ns(ktime_get()); })
+#define ktime_get_ns()		({ ktime_to_ns(ktime_get()); })
+#define ktime_get_real_ns()	({ ktime_to_ns(ktime_get_real()); })
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 5, 0)
+static void __do_nothing(nullptr_t unused) { };
+__weak void kick_all_cpus_sync(void)
+{
+	smp_mb();
+	smp_call_function(__do_nothing, nullptr, 1);
+}
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)
@@ -595,7 +606,10 @@ __weak unsigned long vm_mmap(struct file *file, unsigned long addr, unsigned lon
 	up_write(&current->mm->mmap_sem);
 	return ret;
 }
-#define vm_munmap(start, len) ({ (int)sys_munmap(start, len); })
+__weak int vm_munmap(unsigned long start, size_t len)
+{
+	return (int)sys_munmap(start, len);
+}
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0) && !defined(ALIGN_DOWN)

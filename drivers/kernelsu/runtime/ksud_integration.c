@@ -28,7 +28,7 @@ static bool ksu_input_hook __read_mostly = true;
 
 #ifdef KSU_CAN_USE_JUMP_LABEL
 DEFINE_STATIC_KEY_TRUE(ksud_vfs_read_key);
-static inline void ksu_disable_vfs_read_branch()
+static void ksu_disable_vfs_read_branch()
 {
 	pr_info("vfs_read_hook: remove vfs_read branches\n");
 	static_branch_disable(&ksud_vfs_read_key);
@@ -544,7 +544,7 @@ static void vol_detector_event(struct input_handle *handle, unsigned int type, u
 
 	pr_info("volume_pressed_count: vol_up: %d vol_down: %d\n", vol_up_cnt, vol_down_cnt);
 
-	/*
+	/**
 	 * on upstream we call stop_input_hook() here but this is causing issues
 	 * #1. unregistering an input handler inside the input handler is a bad meme
 	 * #2. when I tried to defer unreg to a kthread, it also causes issues on some users? nfi.
@@ -592,10 +592,7 @@ err_free_handle:
 	return error;
 }
 
-static const struct input_device_id vol_detector_ids[] = { 
-	// we add key volume up so that
-	// 1. if you have broken volume down you get shit
-	// 2. we can make sure to trigger only ksu safemode, not android's safemode.
+static const struct input_device_id vol_detector_ids[] = {
 	{
 		.flags = INPUT_DEVICE_ID_MATCH_EVBIT | INPUT_DEVICE_ID_MATCH_KEYBIT,
 		.evbit = { BIT_MASK(EV_KEY) },
@@ -647,22 +644,24 @@ static int vol_detector_exit()
  */
 static int ksu_hook_watchdog(void *data)
 {
-	set_user_nice(current, 19); // low prio
-	pr_info("%s: kthread init!\n", __func__);
-
-	for (int i = 0; i < 12; i++) {
-		if (!READ_ONCE(ksu_input_hook))
-			goto bail;
-		msleep(5000);
+	static volatile int tries = 0;
+	if (++tries >= 12) {
+		pr_info("watchdog: bite! %d\n", tries);
+		goto close;
 	}
 
-	// if this path gets triggerred, it means theres no ksud
-	pr_info("%s: ksud probably absent, closing hooks!\n", __func__);
+	if (!READ_ONCE(ksu_input_hook)) {
+		pr_info("watchdog: bite! %d\n", tries);
+		return 0;
+	}
+
+	pr_info("watchdog: bark! %d\n", tries);
+	return -EAGAIN;
+
+close:;	// if this path gets triggerred, it means theres no ksud
+	pr_info("watchdog: ksud probably absent, closing hooks!\n");
 	ksu_stop_input_hook_runtime();
 	ksu_boot_completed = true;
-
-bail:
-	pr_info("%s: kthread exit!\n", __func__);
 	return 0;
 }
 
@@ -673,7 +672,7 @@ static void stop_init_rc_hook()
 	ksu_disable_vfs_read_branch();
 	ksu_disable_preinit_branch(nullptr);
 
-	kthread_run(ksu_hook_watchdog, nullptr, "kthread");
+	kworker_poll(ksu_hook_watchdog, nullptr, 5000);
 }
 
 static void ksu_stop_input_hook_runtime()

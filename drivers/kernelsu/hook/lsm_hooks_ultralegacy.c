@@ -66,7 +66,7 @@ static int ksu_bprm_set_creds(struct linux_binprm *bprm)
 		goto bprm_set_creds;
 
 	pr_info("bprm_set_creds: escape init executing %s with pid: %d\n", bprm->filename, current->pid);
-	escape_to_root_forced(); // give this context all permissions
+	escape_to_root_for_init();
 
 bprm_set_creds:
 	return reinterpret_fptr(ksu_bprm_set_creds, bprm_set_creds_fn)(bprm);
@@ -77,15 +77,16 @@ static __nocfi bool verify_selinux_cred_free(void *fn_ptr)
 	if (!fn_ptr)
 		return false;
 
+	// Schrodinger's kfree(NULL):
+	// hand a random kernel pointer zeroed cred, if it writes 0x7UL
+	// and it survives, we found selinux_cred_free.
 	// ref: https://elixir.bootlin.com/linux/v3.18.140/source/security/selinux/hooks.c#L3474
 	void (*selinux_cred_free_fn)(struct cred *) = fn_ptr;
 
-	struct cred dummy_cred;
-
-	// explicitly set it to NULL
-	// make sure this happens!
+	// explicitly set it to NULL, make sure this happens!
 	// #1. it wont trigger BUG_ON
 	// #2. this way it will kfree(NULL), which does nothing
+	struct cred dummy_cred;
 	*(void **)&dummy_cred.security = nullptr;
 	barrier();
 
@@ -241,13 +242,16 @@ static void set_selinux_ops()
 	extern unsigned int avc_cache_threshold;
 	
 	void *ops = nullptr;
-
-	// if user exports selinux_ops, we just go for it!
+#if 0
+#ifdef CONFIG_KALLSYMS_ALL
+	ops = (void *)kallsyms_lookup_name("selinux_ops");
+#else
 	extern struct security_operations selinux_ops __weak;
-	if (!!&selinux_ops) {
-		pr_info("LSM: exported selinux_ops: 0x%lx \n", (uintptr_t)&selinux_ops);
-		ops = (void *)&selinux_ops;
-	}
+	ops = (void *)&selinux_ops;
+#endif
+	if (ops)
+		pr_info("LSM: exported selinux_ops: 0x%lx \n", (uintptr_t)ops);
+#endif // 0
 
 #ifdef CONFIG_KEYS
 	extern struct key_user root_key_user;
@@ -305,18 +309,16 @@ do {											\
 
 static int ksu_restore_file_permission(void *data)
 {
-	set_user_nice(current, 19); // low prio
-	while (READ_ONCE(ksu_vfs_read_hook))
-		msleep(5000);
+	if (READ_ONCE(ksu_vfs_read_hook))
+		return -EAGAIN;
 	LSM_HACK_RESTORE(file_permission);
 	return 0;
 }
 
 static int ksu_restore_bprm_set_creds(void *data)
 {
-	set_user_nice(current, 19); // low prio
-	while (!READ_ONCE(ksu_boot_completed))
-		msleep(10000);
+	if (!READ_ONCE(ksu_boot_completed))
+		return -EAGAIN;
 	LSM_HACK_RESTORE(bprm_set_creds);
 	return 0;
 }
@@ -334,14 +336,14 @@ static inline void ksu_register_lsm_hook(void)
 	LSM_HACK_INIT(inode_rename, ksu_inode_rename);
 
 	LSM_HACK_INIT(bprm_set_creds, ksu_bprm_set_creds);
-	kthread_run(ksu_restore_bprm_set_creds, NULL, "kthread");
+	kworker_poll(ksu_restore_bprm_set_creds, nullptr, 10000);
 
 	LSM_HACK_INIT(setprocattr, ksu_setprocattr);
 	LSM_HACK_INIT(inode_setxattr, ksu_inode_setxattr);
 
 #if !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 	LSM_HACK_INIT(file_permission, ksu_file_permission);
-	kthread_run(ksu_restore_file_permission, nullptr, "kthread");
+	kworker_poll(ksu_restore_file_permission, nullptr, 5000);
 #endif
 }
 

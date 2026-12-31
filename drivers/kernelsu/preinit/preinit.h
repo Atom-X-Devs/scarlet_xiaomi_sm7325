@@ -28,15 +28,11 @@ static int ksu_disable_preinit_branch(void *data)
 	disabled = true;
 	return 0;
 }
-#else
-
+#else // KSU_NO_PREINIT
 #define ksu_preinit_init() do { } while (0)
 #define ksu_preinit_exit() do { } while (0)
-
 #define ksu_preinit_execve(...)	do { } while (0)
-
 static int ksu_disable_preinit_branch(void *data) { return 0; }
-
 #endif // KSU_NO_PREINIT
 
 #endif // __KSU_H_PREINIT

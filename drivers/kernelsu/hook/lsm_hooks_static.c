@@ -101,9 +101,8 @@ asmlinkage long hook_aarch64_read(const struct pt_regs *regs)
 }
 static int ksu_syscall_table_restore(void *data)
 {
-	set_user_nice(current, 19); // low prio
-	while (READ_ONCE(ksu_vfs_read_hook))
-		msleep(5000);
+	if (READ_ONCE(ksu_vfs_read_hook))
+		return -EAGAIN;
 
 #if defined(CONFIG_COMPAT)
 	restore_syscall((void *)&armeabi_read, __ARMEABI_read, (void *)hook_armeabi_read, compat_sct);
@@ -240,7 +239,7 @@ rename_hook_done:
 	replace_syscall((void *)&armeabi_read, __ARMEABI_read, (void *)hook_armeabi_read, compat_sct);
 #endif
 	replace_syscall((void *)&aarch64_read, __AARCH64_read, (void *)hook_aarch64_read, native_sct);
-	kthread_run(ksu_syscall_table_restore, NULL, "kthread");
+	kworker_poll(ksu_syscall_table_restore, nullptr, 5000);
 #endif // !CONFIG_KSU_TAMPER_SYSCALL_TABLE && !CONFIG_KSU_HACK_ARM64_BRANCH_LINK
 
 	target_callsite = kallsyms_lookup_retry("proc_pid_attr_write"); // fn ptr on dispatch table

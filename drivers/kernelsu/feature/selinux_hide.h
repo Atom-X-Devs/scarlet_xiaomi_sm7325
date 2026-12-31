@@ -10,6 +10,7 @@
  */
 
 // selinux_hide's list, hand-rolled hazard pointers via C11 atomics
+// ref: https://gcc.gnu.org/onlinedocs/gcc/_005f_005fatomic-Builtins.html
 
 #ifndef __KSU_H_SELINUX_HIDE
 #define __KSU_H_SELINUX_HIDE
@@ -37,7 +38,7 @@ static DEFINE_MUTEX(selinux_hide_list_mutex);
 
 static struct ksu_hide_buf *__percpu *ksu_selinux_hide_hazptr_slot __read_mostly = nullptr;
 
-static inline void ksu_selinux_hide_alloc_hazptr_slot(void)
+static void ksu_selinux_hide_alloc_hazptr_slot(void)
 {
 	ksu_selinux_hide_hazptr_slot = alloc_percpu(struct ksu_hide_buf *);
 
@@ -55,7 +56,7 @@ static inline void ksu_selinux_hide_alloc_hazptr_slot(void)
 }
 
 // NOTE: can ret null on uninitialized state
-static inline struct ksu_hide_buf *ksu_selinux_hide_get_buf(struct ksu_hide_buf **g_buf)
+static struct ksu_hide_buf *sh_get_buf(struct ksu_hide_buf **buf_p)
 {
 	// reader has to pin its own slot
 	preempt_disable();
@@ -63,16 +64,25 @@ static inline struct ksu_hide_buf *ksu_selinux_hide_get_buf(struct ksu_hide_buf 
 	struct ksu_hide_buf *buf;
 
 check_buf:
-	buf = __atomic_load_n(g_buf, __ATOMIC_ACQUIRE);
+	buf = __atomic_load_n(buf_p, __ATOMIC_ACQUIRE);
 	__atomic_store_n(slot, buf, __ATOMIC_RELEASE);
 
-	if (buf != __atomic_load_n(g_buf, __ATOMIC_SEQ_CST))
+	/**
+	 * yeah it has to be acquire here
+	 * 1. check contents of buf_p (acq)
+	 * 2. publish hazard on slot (rel)
+	 * 3. full memory barrier as per hazptr_acquire.
+	 * 4. check if buf_p still contains buf (acq)
+	 * ref: https://lore.kernel.org/lkml/f63560c3-e1bc-4c66-a72d-307ff386fe77@paulmck-laptop/
+	 */
+	smp_mb(); // __atomic_thread_fence(__ATOMIC_SEQ_CST);
+	if (buf != __atomic_load_n(buf_p, __ATOMIC_ACQUIRE))
 		goto check_buf;
 
 	return buf;
 }
 
-static inline void ksu_selinux_hide_put_buf(struct ksu_hide_buf **unused)
+static void sh_put_buf(struct ksu_hide_buf **unused)
 {
 	struct ksu_hide_buf **slot = this_cpu_ptr(ksu_selinux_hide_hazptr_slot);
 	__atomic_store_n(slot, nullptr, __ATOMIC_RELEASE);
@@ -80,13 +90,16 @@ static inline void ksu_selinux_hide_put_buf(struct ksu_hide_buf **unused)
 	preempt_enable();
 }
 
-static inline void ksu_selinux_hide_hazptr_free(struct ksu_hide_buf *old_ptr)
+static void sh_hazptr_free(struct ksu_hide_buf *old_ptr)
 {
 	if (!old_ptr)
 		return;
 
+	smp_mb();
+
 	// acquire it on ALL cpus!
 	// only free it once ALL slots say that their slot no longer contains old ptr
+	// if a reader sleeps while owning a hazard slot, your phone is now a hand warmer.
 	unsigned int cpu;
 	for_each_possible_cpu(cpu) {
 		struct ksu_hide_buf **slot = per_cpu_ptr(ksu_selinux_hide_hazptr_slot, cpu);
@@ -97,12 +110,12 @@ static inline void ksu_selinux_hide_hazptr_free(struct ksu_hide_buf *old_ptr)
 	kfree(old_ptr);
 }
 
-static noinline void ksu_add_shit_to_list(u32 cmd, const char *args[])
+static void ksu_add_shit_to_list(u32 cmd, const char *args[])
 {
 	if (!args || !args[0])
 		return;
 
-	mutex_lock_guard(&selinux_hide_list_mutex);
+	lock_guard(mutex, &selinux_hide_list_mutex);
 
 	int argc = sepol_expected_argc(cmd);
 
@@ -142,7 +155,7 @@ static noinline void ksu_add_shit_to_list(u32 cmd, const char *args[])
 		sprintf(w_ptr, ":%s:", name);
 
 		struct ksu_hide_buf *old_ptr = __atomic_exchange_n(&ksu_hide_type_list, new_ptr, __ATOMIC_ACQ_REL);
-		ksu_selinux_hide_hazptr_free(old_ptr);
+		sh_hazptr_free(old_ptr);
 
 		pr_info("selinux_hide: tracking type: %s\n", w_ptr);
 
@@ -198,7 +211,7 @@ static noinline void ksu_add_shit_to_list(u32 cmd, const char *args[])
 		sprintf(w_ptr_tgt, ":%s:", tgt);
 
 		struct ksu_hide_buf *old_ptr = __atomic_exchange_n(&ksu_hide_rule_list, new_ptr, __ATOMIC_ACQ_REL);
-		ksu_selinux_hide_hazptr_free(old_ptr);
+		sh_hazptr_free(old_ptr);
 
 		pr_info("selinux_hide: tracking rule: %s %s\n", w_ptr_src, w_ptr_tgt);
 
@@ -207,71 +220,74 @@ static noinline void ksu_add_shit_to_list(u32 cmd, const char *args[])
 	return;
 }
 
+// NOTE: https://godbolt.org/z/v1oxq4jWv
+// ct code too much of a meme, we skip it
 static __always_inline bool ksu_should_destroy_context(char *str, size_t limit_in, const bool types_only)
 {
 	if (!str || !limit_in)
 		return false;
 
-	kick_all_cpus_sync();
+	// kick_all_cpus_sync();
 
 	// normalize input up to \0
 	size_t limit = strnlen(str, limit_in);
 	if (!limit) // null first char?!
 		return false;
 
-{ // scope++
-	struct ksu_hide_buf *type_buf __cleanup(ksu_selinux_hide_put_buf) = ksu_selinux_hide_get_buf(&ksu_hide_type_list);
-	if (unlikely(!type_buf))
-		goto check_rule;
-
-	size_t test_limit = limit;
 	const char *space = strnchr(str, limit, ' ');
-	if (space) {
-		test_limit = space - str;
-		const char *space2 = strnchr(space + 1, limit, ' ');
-		if (space2)
-			test_limit = space2 - str;
+
+	scope_once() {
+		struct ksu_hide_buf *type_buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_type_list);
+		if (unlikely(!type_buf))
+			break;
+
+		size_t test_limit = limit;
+		if (space) {
+			test_limit = space - str;
+			const char *space2 = strnchr(space + 1, limit - (space - str) - 1, ' ');
+			if (space2)
+				test_limit = space2 - str;
+		}
+
+		size_t offset = 0;
+		while (type_buf->len > offset) {
+			const char *current_entry = type_buf->data + offset;
+
+			if (strnstr(str, current_entry, test_limit))
+				return true;
+
+			offset = offset + strlen(current_entry) + 1;
+		}
 	}
-
-	size_t offset = 0;
-	while (type_buf->len > offset) {
-		const char *current_entry = type_buf->data + offset;
-
-		if (strnstr(str, current_entry, test_limit))
-			return true;
-
-		offset = offset + strlen(current_entry) + 1;
-	}
-} // scope--
 
 check_rule:
 	if (types_only)
 		return false;
 
 	// double strstr
-	const char *str2 = strnchr(str, limit, ' ');
+	const char *str2 = space;
 	if (!str2)
 		return false;
 
-{ // scope++
-	struct ksu_hide_buf *rule_buf __cleanup(ksu_selinux_hide_put_buf) = ksu_selinux_hide_get_buf(&ksu_hide_rule_list);
-	if (unlikely(!rule_buf))
-		return false;
-	
-	size_t offset = 0;
-	while (rule_buf->len > offset) {
-		const char *src_rule = rule_buf->data + offset;
-		size_t src_sz = strlen(src_rule) + 1;
+	scope_once() {
+		struct ksu_hide_buf *rule_buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_rule_list);
+		if (unlikely(!rule_buf))
+			break;
+		
+		size_t offset = 0;
+		while (rule_buf->len > offset) {
+			const char *src_rule = rule_buf->data + offset;
+			size_t src_sz = strlen(src_rule) + 1;
 
-		const char *tgt_rule = src_rule + src_sz;
-		size_t tgt_sz = strlen(tgt_rule) + 1;
+			const char *tgt_rule = src_rule + src_sz;
+			size_t tgt_sz = strlen(tgt_rule) + 1;
 
-		if (strnstr(str, src_rule, str2 - str) && strnstr(str2 + 1, tgt_rule, limit - (str2 - str)))
-			return true;
+			if (strnstr(str, src_rule, str2 - str) && strnstr(str2 + 1, tgt_rule, limit - (str2 - str) - 1))
+				return true;
 
-		offset = offset + src_sz + tgt_sz;
+			offset = offset + src_sz + tgt_sz;
+		}
 	}
-} // scope--
 	return false;
 }
 
@@ -288,10 +304,8 @@ static __always_inline void replace_after_second_colon(char *str, size_t bound)
 	if (!second || !second[1] || !second[2])
 		return;
 
-	if (second[2] != '6')
-		second[2] = '6';
-	else
-		second[2] = '7';
+	second[1] = (second[1] == 'z') ? 'y' : 'z';
+	second[2] = second[1];
 }
 
 #pragma GCC diagnostic push
@@ -309,9 +323,12 @@ static noinline void do_useless_alloc(size_t sz)
 	if (sz > 256)
 		sz = 256;
 
-	char *heap __zoffstack(sz * 4 + n);
-	memset_explicit(heap, s[0], sz * 4 + n);
+	char *heap = kmalloc(sz * 4 + n, GFP_KERNEL);
 	memset_explicit(stack, s[1], n);
+	if (!heap)
+		return;
+	memset_explicit(heap, s[0], sz * 4 + n);
+	kfree(heap);
 }
 #pragma GCC diagnostic pop
 

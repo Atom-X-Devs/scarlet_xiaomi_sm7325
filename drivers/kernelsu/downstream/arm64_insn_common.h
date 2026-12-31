@@ -46,6 +46,7 @@ static_assert(1 == 0, "LE only!");
  *	- loosen atomic sematnics for smp_run_master_exclusive+smp_hold_slave (261214)
  *	- remove single-insn fast path (261214)
  *	- move out synchronization stuff and vmap primitives (261214)
+ *	- add fast path for single insn patching, vmap_area_lock deadlock issue finally fixed. (261229)
  *
  * NOTE: brittle code.
  */
@@ -55,11 +56,11 @@ static struct mutex *text_mutex_p = &text_mutex;
 static int vmap_patch_u32_nosync(void *addr_in, uint32_t insn)
 {
 	uintptr_t writable_page;
-	int ret = vmap_patch_rwpage_get(addr_in, &writable_page);
+	int ret = rwpage_get(addr_in, &writable_page);
 	if (ret)
 		return ret;
 
-	scope_exit(vmap_patch_rwpage_put, (void *)writable_page);
+	scope_exit(rwpage_put, (void *)writable_page);
 
 	uintptr_t addr = (uintptr_t)addr_in;
 	uintptr_t offset = addr & ~PAGE_MASK;
@@ -72,7 +73,7 @@ static int vmap_patch_u32_nosync(void *addr_in, uint32_t insn)
 	return ret;
 }
 
-// NOTE: caller must hold text_mutex and handle syncing
+// NOTE: caller must hold text_mutex
 static int arm64_insn_patch_text_nosync(void *addrs[], u32 insns[], int cnt)
 {
 	lockdep_assert_held(text_mutex_p);
@@ -81,24 +82,27 @@ static int arm64_insn_patch_text_nosync(void *addrs[], u32 insns[], int cnt)
 		return -EPERM;
 	}
 
+	might_sleep();
+
 	int res = 0;
 	for (int i = 0; i < cnt; i++) {
 		res = vmap_patch_u32_nosync(addrs[i], insns[i]);
-		if (res) break;
+		if (res)
+			break;
 	}
 	return res;
 }
 
 static int write_insns_in_same_page(void *data)
 {
-	struct insn_write {
+	struct insn_write_multi {
 		uintptr_t writable_p;
 		void **addrs;
 		u32 *insns;
 		int cnt;
 	};
 
-	struct insn_write *args = data;
+	struct insn_write_multi *args = data;
 	uintptr_t writable_page = args->writable_p;
 	void **addrs = args->addrs;
 	u32 *insns = args->insns;
@@ -127,20 +131,54 @@ static int write_insns_in_same_page(void *data)
 	return 0;
 }
 
+static int write_single_insn(void *data)
+{
+	struct insn_write_single {
+		void *addr;
+		uint32_t insn;
+	};
+	struct insn_write_single *arg = data;
+	return vmap_patch_u32_nosync(arg->addr, arg->insn);
+}
+
 static void flush_caches(void *p)
 {
-	__clear_cache_range(p, PAGE_SIZE);
+	uintptr_t page = (uintptr_t)p & PAGE_MASK;
+	__clear_cache_range((void *)page, PAGE_SIZE);
+}
+
+static void flush_caches_byref(void *pptr)
+{
+	flush_caches(*(volatile void **)pptr);
 }
 
 static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 {
-	if (cnt <= 0)
-		return -EINVAL;
+	int ret = -EINVAL;
+	if (cnt <= 0 || !addrs[0])
+		return ret;
 
-	mutex_lock_guard(text_mutex_p);
-
-	// only allow multi-insn patching that are in same page!
+	lock_guard(mutex, text_mutex_p);
 	uintptr_t page = (uintptr_t)addrs[0] & PAGE_MASK;
+	if (cnt > 1)
+		goto multi_insn;
+
+	// fast path for single insn
+	struct insn_write_single {
+		void *addr;
+		uint32_t insn;
+	};
+
+	struct insn_write_single arg = {
+		.addr = addrs[0],
+		.insn = insns[0]
+	};
+
+	ret = pause_machine(write_single_insn, &arg, flush_caches, (void *)page);
+	kick_all_cpus_sync();
+	return ret;
+
+multi_insn:; // only allows multi-insn patching that are in same page!
 	for (int i = 0; i < cnt; i++) {
 		uintptr_t addr = (uintptr_t)addrs[i];
 		if ((addr & PAGE_MASK) != page) {
@@ -150,19 +188,19 @@ static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 	}
 
 	uintptr_t writable_page;
-	int ret = vmap_patch_rwpage_get(addrs[0], &writable_page);
+	ret = rwpage_get(addrs[0], &writable_page);
 	if (ret)
 		return ret;
 
-	scope_exit(vmap_patch_rwpage_put, (void *)writable_page);
-	struct insn_write {
+	scope_exit(rwpage_put, (void *)writable_page);
+	struct insn_write_multi {
 		uintptr_t writable_p;
 		void **addrs;
 		u32 *insns;
 		int cnt;
 	};
 
-	struct insn_write args = {
+	struct insn_write_multi args = {
 		.writable_p = writable_page,
 		.addrs = &addrs[0],
 		.insns = &insns[0],

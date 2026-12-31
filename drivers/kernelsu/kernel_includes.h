@@ -104,6 +104,7 @@
 #include <linux/stddef.h>
 #include <linux/stop_machine.h>
 #include <linux/string.h>
+#include <linux/stringify.h>
 #include <linux/syscalls.h>
 #include <linux/thread_info.h>
 #include <linux/types.h>
@@ -311,7 +312,7 @@ typedef typeof(nullptr) nullptr_t;
 #if __has_feature(c_countof) || __has_extension(c_countof)
 #define countof(a) _Countof(a)
 #else
-#define countof(a) (sizeof(a) / sizeof(a[0]))
+#define countof(a) ARRAY_SIZE(a)
 #endif
 
 /**
@@ -331,8 +332,6 @@ static __nocfi __always_inline void *memset_explicit(void *s, int c, size_t coun
  */
 #if defined(__clang__)
 #define assume(expr) __builtin_assume(expr)
-//#elif defined(__GNUC__) && (__GNUC__ >= 13)
-//#define assume(expr) __attribute__((assume(expr)))
 #else
 #define assume(expr) do {			\
 	if (unlikely(!(expr)))			\
@@ -394,7 +393,6 @@ static __nocfi __always_inline void *memset_explicit(void *s, int c, size_t coun
  *
  * - nonstandard, this exists as an extension on gcc and clang
  * - can be used with atomics on arm64 via ldxp+stxp or LSE / LSE2, no neon entry required.
- *
  */
 #if defined(CONFIG_64BIT) && defined(__SIZEOF_INT128__) && (__SIZEOF_INT128__ == 16)
 #define COMPILER_HAS_INT128
@@ -402,6 +400,12 @@ typedef __int128 int128_t;
 typedef unsigned __int128 uint128_t;
 #define make128const(hi,lo) ((((int128_t)hi << 64) | lo))
 #endif
+
+/**
+ * string_array("str1", ...)
+ * - returns a terminated string array
+ */
+#define string_array(...) ((const char *[]){ __VA_ARGS__, nullptr })
 
 /**
  * __may_alias to workaround "optimizations" even on -fno-strict-aliasing
@@ -421,27 +425,16 @@ typedef unsigned __int128 uint128_t;
  *
  * reinterpret_func(fn_src, func)
  * - reinterpret func as fn_src, calls func, functions known at comptime, direct calls
+ *
+ * This is not undefined behavior. This is a negotiation with the compiler.
  */
 #define reinterpret_as(__type_t, _var)	(*(__type_t __may_alias *)(void __may_alias *)&(_var))
 #define reinterpret_fptr(fn_src, fptr)	reinterpret_as(typeof(fn_src) *, (fptr))
 #define reinterpret_func(fn_src, func)	((typeof(fn_src) __may_alias *)(void __may_alias *)(func))
 
 /**
- * last_element(array)
- * - return ptr to last element of an array
- */
-#define last_index(__arr)	(sizeof(__arr) / sizeof((__arr)[0]) - 1)
-#define last_element(arr)	(&(arr)[last_index(arr)])
-
-/**
- * string_array("str1", ...)
- * - returns a terminated string array
- */
-#define string_array(...) ((const char *[]){ __VA_ARGS__, nullptr })
-
-/**
  * __attribute__((__cleanup__(fn)))
- * - pseudo-raii / defer / scoped cleanup on C 
+ * RAII at home. Do NOT tell C++ people about this.
  *
  * NOTE: passes address of variable attributed to fn()
  */
@@ -454,22 +447,15 @@ typedef unsigned __int128 uint128_t;
 #define __rnd_concat(a, b)	__rnd_concat2(a, b)
 #define __rnd_dummy_var		__rnd_concat(__dummy_var_, __COUNTER__)
 
-// scoped lock, mutex
-static __always_inline void mutex_unlock_byref(struct mutex **m) { mutex_unlock(*m); }
-#define mutex_unlock_deferred(lock)	struct mutex *__rnd_dummy_var __cleanup(mutex_unlock_byref) = (lock)
-#define mutex_lock_guard(lock)		mutex_lock(lock); mutex_unlock_deferred(lock)
-#define mutex_lock_scope(lock)		for (struct mutex *__mtx __cleanup(mutex_unlock_byref) = (mutex_lock(lock), (lock)), \
-					*__mtx_cond = __mtx; !!__mtx_cond; __mtx_cond = nullptr)
-
-// scoped lock, spinlock
-static __always_inline void spin_unlock_byref(spinlock_t **lock) { spin_unlock(*lock); }
-#define spin_unlock_deferred(lock)	spinlock_t *__rnd_dummy_var __cleanup(spin_unlock_byref) = (lock)
-#define spin_lock_guard(lock)		spin_lock(lock); spin_unlock_deferred(lock)
-
+/**
+ * guarded/scoped resources
+ *
+ * however we are NOT gonna import the whole CLASS family
+ * so every guarded resource we plan to use will have to be handled here manually.
+ */
 // scoped allocations and basic stack offload.
 static __always_inline void kfree_byref(void *buf) { kfree(*(void **)buf); }
 #define __scoped_kmalloc(size, flags)	__cleanup(kfree_byref) = kmalloc(size, flags)
-#define __offstack_flags(size, flags)	__scoped_kmalloc(size, flags)
 #define __offstack(size)		__scoped_kmalloc(size, GFP_KERNEL | __GFP_NOFAIL)
 #define __zoffstack(size)		__scoped_kmalloc(size, GFP_KERNEL | __GFP_NOFAIL | __GFP_ZERO)
 
@@ -492,19 +478,75 @@ static __always_inline void kfree_byref(void *buf) { kfree(*(void **)buf); }
  *	...
  * } // kfree(memory) is called here
  *
- * destructor is of type void (*)(const void *); so for extensive uses
- * prepare your destructor, anonymous structs are your friend.
+ * DEFINE_SCOPE_EXIT(nickname, arg_type, fn_name)
+ * DEFINE_SCOPE_EXIT(fn_name, arg_type), fn_name becomes nickname
+ * - destructor can be created this way
+ * - kfree below is an example done for you.
+ *
+ * - no classes were harmed in the making of this.
  */
-struct scope_exit_ctx { void (*cb)(const void *); void *arg; };
-static __always_inline void scope_exit_run(struct scope_exit_ctx *ctx)
-{
-	if (ctx->cb)
-		ctx->cb(ctx->arg);
+#define DEFINE_SCOPE_EXIT_IMPL(name, type_t, fn)\
+typedef type_t __se_type_##name;		\
+static __always_inline				\
+void __se_run_##name(type_t *ref)		\
+{						\
+	if (*ref)				\
+		fn(*ref);			\
 }
-#define scope_exit_impl(__cb, __arg, __name)	struct scope_exit_ctx __name __cleanup(scope_exit_run) = { .cb = (__cb), .arg = (__arg), }
-#define scope_exit_va(fn, arg, name, ...)	scope_exit_impl(fn, arg, name)
-#define scope_exit(fn, arg, ...)		scope_exit_va(fn, arg, ##__VA_ARGS__, __rnd_dummy_var)
-#define scope_exit_cancel(name)			((name).cb = nullptr)
+#define DEFINE_SCOPE_EXIT_VA(name, type, fn, ...) DEFINE_SCOPE_EXIT_IMPL(name, type, fn)
+#define DEFINE_SCOPE_EXIT(name, type, ...)	DEFINE_SCOPE_EXIT_VA(name, type, ##__VA_ARGS__, name)
+DEFINE_SCOPE_EXIT(kfree, void *);
+
+#define scope_exit_impl(name, res, __id)	__se_type_##name __id __cleanup(__se_run_##name) = (res)
+#define scope_exit_va(name, res, id, ...)	scope_exit_impl(name, res, id)
+#define scope_exit(name, res, ...)		scope_exit_va(name, res, ##__VA_ARGS__, __rnd_dummy_var)
+#define scope_exit_cancel(id)			((id) = nullptr)
+
+/**
+ * lock_guard / lock_scope 
+ * - for scoping locks.
+ * - something like guard(_name) on linux kernel
+ * - OR https://en.cppreference.com/cpp/thread/lock_guard
+ *
+ * Usage:
+ * lock_scope(mutex, &my_mutex) {
+ * 	critical_stuff;
+ * }
+ * - scope is locked
+ *
+ * int func(void *p) {
+ * 	lock_guard(mutex, &my_mutex);
+ * 	critical_stuff;
+ *	return p;
+ * }
+ * - whole function is locked
+ *
+ * - mutex added below
+ */
+#define DEFINE_SCOPED_LOCK(name, lock_t, lock_fn, unlock_fn)	\
+typedef lock_t __sl_type_##name;				\
+static __always_inline						\
+void __sl_unlock_##name(__sl_type_##name *ref)			\
+{								\
+	if (*ref)						\
+		unlock_fn(*ref);				\
+}								\
+static __always_inline						\
+__sl_type_##name __sl_lock_##name(__sl_type_##name lock)	\
+{								\
+	lock_fn(lock);						\
+	return lock;	/* return lock for for __cleanup */	\
+}
+#define lock_scope_impl(name, ptr, __lock, __cond)	\
+	for (__sl_type_##name __lock __cleanup(__sl_unlock_##name) = __sl_lock_##name(ptr),	\
+		__cond = (__sl_type_##name)1; __cond; __cond = nullptr)
+#define lock_guard_impl(name, ptr, __id)		\
+	__sl_type_##name __id __cleanup(__sl_unlock_##name) = __sl_lock_##name(ptr)
+
+// DEFINE_SCOPED_LOCK(spinlock, spinlock_t *, spin_lock, spin_unlock);
+DEFINE_SCOPED_LOCK(mutex, struct mutex *, mutex_lock, mutex_unlock);
+#define lock_scope(name, ptr)	lock_scope_impl(name, ptr, __rnd_dummy_var, __rnd_dummy_var)
+#define lock_guard(name, ptr)	lock_guard_impl(name, ptr, __rnd_dummy_var)
 
 /**
  * scope_once

@@ -62,12 +62,9 @@ asmlinkage long hook_aarch64_finit_module_ret(const struct pt_regs *regs)
 
 static int ksu_unhook_syscall_init_module(void *unused)
 {
-	set_user_nice(current, 19); // low prio
+	if (!READ_ONCE(ksu_boot_completed))
+		return -EAGAIN;
 
-	// watchdog will flip this anyway, we can loop forever
-	while (!READ_ONCE(ksu_boot_completed))
-		msleep(10000);
-cleanup:
 	restore_syscall((void *)&aarch64_init_module, __AARCH64_init_module, (void *)hook_aarch64_init_module_ret, native_sct);
 	restore_syscall((void *)&aarch64_finit_module, __AARCH64_finit_module, (void *)hook_aarch64_finit_module_ret, native_sct);
 
@@ -80,7 +77,7 @@ static inline void ksu_hook_syscall_init_module(void)
 	replace_syscall((void *)&aarch64_init_module, __AARCH64_init_module, (void *)hook_aarch64_init_module_ret, native_sct);
 	replace_syscall((void *)&aarch64_finit_module, __AARCH64_finit_module, (void *)hook_aarch64_finit_module_ret, native_sct);
 
-	kthread_run(ksu_unhook_syscall_init_module, NULL, "kthread");
+	kworker_poll(ksu_unhook_syscall_init_module, nullptr, 10000);
 }
 #endif
 

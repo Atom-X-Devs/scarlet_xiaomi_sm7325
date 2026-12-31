@@ -149,6 +149,6 @@ static __init int kp_ksud_init()
 	pr_info("kp_ksud: sys_fstat64_rp: %d\n", ret3);
 #endif
 
-	kthread_run(unregister_kprobe_function, NULL, "kp_unreg");
+	kthread_run(unregister_kprobe_function, nullptr, "kthread");
 	return 0;
 }

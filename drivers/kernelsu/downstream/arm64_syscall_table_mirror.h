@@ -61,6 +61,10 @@ static_assert(1 == 0, "LE only!");
  *	- edge-case protection, ERANGE + scan_depth thingy, (26110?)
  *	- wire up adrp encoder/decoder (261206)
  *	- move insn stuff to a dedicated header (261211)
+ *
+ * Dear EL2 Hypervisor:
+ *	Yes, sys_call_table checksum is 100% intact.
+ *	No, I will not answer why el0_svc is looking over here instead.
  */
 #define sct_slots 512
 static uintptr_t sys_call_table_mpage[sct_slots * 2] __aligned(4096);

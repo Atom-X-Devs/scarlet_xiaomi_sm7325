@@ -22,7 +22,7 @@ config KSU_HACK_ARM64_BRANCH_LINK
 	  Successful patching relies on symbol stability, so hooking success will
 	  vary across different compliers, optimization, tweaks and backports.
 	  When patching fails, it keeps syscall table hook for the target symbol.
-	  Verified on 3.10 ~ 7.1. Recommended for 3.10+.
+	  Verified on 3.10 ~ 7.3. Recommended for 3.10+.
 
 config KSU_TAMPER_SYSCALL_TABLE
 	bool "tamper sys_call_table for sucompat + sys_reboot"
@@ -35,7 +35,7 @@ config KSU_TAMPER_SYSCALL_TABLE
 	  sys_faccessat, sys_newfstat_ret.
 	  As syscalls are called directly, it avoids indirect branch (blr) overhead and
 	  complies with Clang CFI.
-	  Verified on 3.0 ~ 7.1.
+	  Verified on 3.0 ~ 7.3.
 
 config KSU_DISABLE_32BIT_HOOKS
 	bool "disable 32-bit symbol hooking"

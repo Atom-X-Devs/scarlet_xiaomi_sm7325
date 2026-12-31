@@ -12,8 +12,8 @@ MDIR := $(realpath $(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 $(info -- KDIR: $(KDIR))
 $(info -- MDIR: $(MDIR))
 
-# compliant to last upstream kernel change as of bbb42fae
-CFLAGS_ksu.o += -DKSU_VERSION=32870
+# compliant to last upstream kernel change as of 10600401
+CFLAGS_ksu.o += -DKSU_VERSION=32886
 
 KSU_PACKAGE_NAME := me.weishu.kernelsu
 KSU_EXPECTED_SIZE := 0x033b

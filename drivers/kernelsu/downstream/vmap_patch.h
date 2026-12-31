@@ -38,7 +38,7 @@ nodiscard static int patch_ptr_slot_kick_cpu_safe(void **target_slot, void *new_
 	return ret;
 }
 
-nodiscard static int vmap_patch_rwpage_get(void *target, uintptr_t *writable_p)
+nodiscard static int rwpage_get(void *target, uintptr_t *writable_p)
 {
 	if (!target)
 		return -EINVAL;
@@ -47,6 +47,8 @@ nodiscard static int vmap_patch_rwpage_get(void *target, uintptr_t *writable_p)
 	uintptr_t base = addr & PAGE_MASK;
 	uintptr_t offset = addr & ~PAGE_MASK;
 
+	// aarch64 patch_map uses __pa_symbol, however, this isnt portable to arm.
+	// all we need anyway so to get to the bottom of it which is __kimg_to_phys
 	struct page *page;
 	if (is_module_address(base) && is_vmalloc_addr((void *)base))
 		page = vmalloc_to_page((void *)base);
@@ -63,11 +65,12 @@ nodiscard static int vmap_patch_rwpage_get(void *target, uintptr_t *writable_p)
 	return 0;
 }
 
-static void vmap_patch_rwpage_put(const void *writable_p)
+static void rwpage_put(const void *writable_p)
 {
 	vunmap(writable_p);
 	smp_mb();
 }
+DEFINE_SCOPE_EXIT(rwpage_put, const void *);
 
 /**
  * basically the trick is
@@ -80,11 +83,11 @@ static void vmap_patch_rwpage_put(const void *writable_p)
 nodiscard static int vmap_patch_ro_slot(uintptr_t slot_ptr, uintptr_t new_ptr)
 {
 	uintptr_t writable_page;
-	int ret = vmap_patch_rwpage_get((void *)slot_ptr, &writable_page);
+	int ret = rwpage_get((void *)slot_ptr, &writable_page);
 	if (ret)
 		return ret;
 
-	scope_exit(vmap_patch_rwpage_put, (void *)writable_page);
+	scope_exit(rwpage_put, (void *)writable_page);
 
 	uintptr_t addr = slot_ptr;
 	uintptr_t offset = addr & ~PAGE_MASK;

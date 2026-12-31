@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-// Copied from LLVM compiler-rt:
+// Imported from LLVM compiler-rt:
 // https://github.com/llvm/llvm-project/blob/main/compiler-rt/lib/builtins/clear_cache.c
 #pragma once
 #if !defined(__aarch64__)
@@ -46,6 +46,8 @@ static void __clear_cache(void *start, void *end)
 	__asm __volatile("isb sy");
 }
 
+// another option:
+// https://github.com/gcc-mirror/gcc/blob/master/libgcc/config/aarch64/sync-cache.c
 static void __clear_cache_range(void *start, size_t range)
 {
 	// start + range should be smaller than address space

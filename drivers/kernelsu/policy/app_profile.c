@@ -71,7 +71,7 @@ static void disable_seccomp(void)
 	spin_unlock_irq(&current->sighand->siglock);
 }
 
-static int escape_to_root(bool is_forced)
+int escape_with_root_profile(void)
 {
 	int ret = 0;
 	struct cred *cred;
@@ -86,7 +86,7 @@ static int escape_to_root(bool is_forced)
 		return -ENOMEM;
 	}
 
-	if (!is_forced && reinterpret_as(uid_t, cred->euid) == 0) {
+	if (reinterpret_as(uid_t, cred->euid) == 0) {
 		pr_warn("Already root, don't escape!\n");
 		goto out_abort_creds;
 	}
@@ -188,17 +188,16 @@ out_abort_creds:
 	return ret;
 }
 
-int escape_with_root_profile(void)
+void escape_to_root_for_init(void)
 {
-	return escape_to_root(false);
-}
+	struct cred *cred = prepare_creds();
+	if (!cred) {
+		pr_err("Failed to prepare init's creds!\n");
+		return;
+	}
 
-void escape_to_root_forced(void)
-{
-	// I'm not really sure which permissions are needed
-	// its just escape to root but bypasses cred check
-	// which we likely already have on contexts where this will be used.
-	escape_to_root(true);
+	setup_selinux(KERNEL_SU_CONTEXT, cred);
+	commit_creds(cred);
 }
 
 void __init ksu_app_profile_init(void) { }

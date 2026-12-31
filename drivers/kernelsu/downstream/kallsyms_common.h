@@ -402,7 +402,7 @@ static uintptr_t kallsyms_lookup_retry_op(const char *name, int op)
 	if (!(current->flags & PF_KTHREAD))
 		return 0x0;
 
-	mutex_lock_scope(&kallsyms_hash_array_mutex) {
+	lock_scope(mutex, &kallsyms_hash_array_mutex) {
 		if (kallsyms_hash_array_ready)
 			break;
 		dotted_kallsyms_build_hash_array();
@@ -477,7 +477,7 @@ static size_t get_ksym_size(uintptr_t symbol_addr, size_t retfail)
 
 static void dotted_kallsyms_destroy_hash_array(void)
 {
-	mutex_lock_guard(&kallsyms_hash_array_mutex);
+	lock_guard(mutex, &kallsyms_hash_array_mutex);
 
 	if (!kallsyms_hash_array)
 		return;

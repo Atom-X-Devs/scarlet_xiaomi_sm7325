@@ -170,8 +170,6 @@ static noinline void do_ksu_preinit_execve(void **filename_kernel, const char __
 			return;
 
 		pr_info("preinit: kernel_execve: /system/bin/init with selinux_setup! \n");
-
-		kthread_run(ksu_disable_preinit_branch, nullptr, "kthread");
 	} else {
 		char buf[sizeof(expected) + 1];
 		buf[sizeof(buf) - 1] = 0;
@@ -188,8 +186,7 @@ static noinline void do_ksu_preinit_execve(void **filename_kernel, const char __
 		pr_info("preinit: sys_execve: %s with selinux_setup! \n", INIT_PATH);
 	}
 
-	kthread_run(ksu_disable_preinit_branch, nullptr, "kthread");
-
+	kworker_run(ksu_disable_preinit_branch, nullptr);
 	ksu_stage_preinit_binary((void ***)u_argv, (void ***)u_envp);
 }
 

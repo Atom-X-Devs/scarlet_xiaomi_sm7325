@@ -51,7 +51,7 @@
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0)
 // on 4.14 with LTO, sys_faccessat branches here. we might as well use it.
-static struct filename *ksu_getname_flags(const char __user *filename, int flags, int *empty)
+asmlinkage struct filename *ksu_getname_flags(const char __user *filename, int flags, int *empty)
 {
 	assume(!!&getname_flags);
 	struct filename *filename_post = reinterpret_func(ksu_getname_flags, getname_flags)(filename, flags, empty);
@@ -73,7 +73,7 @@ static struct filename *ksu_getname_flags(const char __user *filename, int flags
 	return filename_post;
 }
 #endif // >= 3.19
-static int ksu_user_path_at_empty(int dfd, const char __user *name, unsigned flags, struct path *path, int *empty)
+asmlinkage int ksu_user_path_at_empty(int dfd, const char __user *name, unsigned flags, struct path *path, int *empty)
 {
 	ksu_handle_faccessat(&dfd, &name, &flags, nullptr);
 
@@ -81,7 +81,7 @@ static int ksu_user_path_at_empty(int dfd, const char __user *name, unsigned fla
 	return reinterpret_func(ksu_user_path_at_empty, user_path_at_empty)(dfd, name, flags, path, empty);
 }
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 2, 0)
-static int ksu_user_path_at(int dfd, const char __user *name, unsigned flags, struct path *path)
+asmlinkage int ksu_user_path_at(int dfd, const char __user *name, unsigned flags, struct path *path)
 {
 	ksu_handle_faccessat(&dfd, &name, &flags, nullptr);
 
@@ -96,13 +96,13 @@ static int ksu_user_path_at(int dfd, const char __user *name, unsigned flags, st
 #pragma GCC diagnostic ignored "-Winfinite-recursion"
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0) || defined(KSU_HAS_FACCESSAT2)
-__notail long ksu_do_faccessat(int dfd, const char __user *filename, int mode, int flags)
+__notail asmlinkage long ksu_do_faccessat(int dfd, const char __user *filename, int mode, int flags)
 {
 	ksu_handle_faccessat(&dfd, &filename, &mode, &flags);
 	return ksu_do_faccessat(dfd, filename, mode, flags);
 }
 #else
-__notail long ksu_do_faccessat(int dfd, const char __user *filename, int mode)
+__notail asmlinkage long ksu_do_faccessat(int dfd, const char __user *filename, int mode)
 {
 	ksu_handle_faccessat(&dfd, &filename, &mode, nullptr);
 	return ksu_do_faccessat(dfd, filename, mode);
@@ -116,7 +116,7 @@ __notail long ksu_do_faccessat(int dfd, const char __user *filename, int mode)
  * actually overloading on do_statx is possible instead of this ifdef, see torvalds/linux 1b6fe6e0dfe
  * but we already scan for something like faccessat2 so nbd for now.
  */
-__notail int ksu_vfs_statx(int dfd, struct filename *restrict filename, int flags, struct kstat *restrict stat, u32 request_mask)
+__notail asmlinkage int ksu_vfs_statx(int dfd, struct filename *restrict filename, int flags, struct kstat *restrict stat, u32 request_mask)
 {
 	if (likely(IS_ERR(filename)))
 		goto orig_fn;
@@ -137,28 +137,28 @@ orig_fn:
 	return ksu_vfs_statx(dfd, filename, flags, stat, request_mask);
 }
 #else
-__notail int ksu_vfs_statx(int dfd, const char __user *filename, int flags, struct kstat *stat, u32 request_mask)
+__notail asmlinkage int ksu_vfs_statx(int dfd, const char __user *filename, int flags, struct kstat *stat, u32 request_mask)
 {
 	ksu_handle_stat(&dfd, &filename, &flags);
 	return ksu_vfs_statx(dfd, filename, flags, stat, request_mask);
 }
 #endif // >= 5.18
 
-__notail int ksu_vfs_fstatat(int dfd, const char __user *filename, struct kstat *stat, int flags)
+__notail asmlinkage int ksu_vfs_fstatat(int dfd, const char __user *filename, struct kstat *stat, int flags)
 {
 	ksu_handle_stat(&dfd, &filename, &flags);
 	return ksu_vfs_fstatat(dfd, filename, stat, flags);
 }
 
 // execve
-__notail int ksu_do_execveat_common(int fd, struct filename *filename, struct user_arg_ptr argv, struct user_arg_ptr envp, int flags)
+__notail asmlinkage int ksu_do_execveat_common(int fd, struct filename *filename, struct user_arg_ptr argv, struct user_arg_ptr envp, int flags)
 {
 	ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
 	return ksu_do_execveat_common(fd, filename, argv, envp, flags);
 }
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)
-__notail int ksu_do_execve_file(int fd, struct filename *filename, struct user_arg_ptr argv, struct user_arg_ptr envp, int flags, struct file *file)
+__notail asmlinkage int ksu_do_execve_file(int fd, struct filename *filename, struct user_arg_ptr argv, struct user_arg_ptr envp, int flags, struct file *file)
 {
 	ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
 	return ksu_do_execve_file(fd, filename, argv, envp, flags, file);
@@ -167,13 +167,13 @@ __notail int ksu_do_execve_file(int fd, struct filename *filename, struct user_a
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 19, 0)
 struct filename;
-__overloaded __notail int ksu_do_execve_common_struct(struct filename *filename, struct user_arg_ptr argv, struct user_arg_ptr envp)
+__overloaded __notail asmlinkage int ksu_do_execve_common_struct(struct filename *filename, struct user_arg_ptr argv, struct user_arg_ptr envp)
 {
 	ksu_handle_execveat((int *)AT_FDCWD, &filename, &argv, &envp, 0);
 	return ksu_do_execve_common_struct(filename, argv, envp);
 }
 
-__overloaded __notail int ksu_do_execve_common_char(const char *filename, struct user_arg_ptr argv, struct user_arg_ptr envp)
+__overloaded __notail asmlinkage int ksu_do_execve_common_char(const char *filename, struct user_arg_ptr argv, struct user_arg_ptr envp)
 {
 	ksu_legacy_execve_sucompat(&filename, &argv, &envp);
 	return ksu_do_execve_common_char(filename, argv, envp);
@@ -198,7 +198,7 @@ __overloaded __notail int ksu_do_execve_common_char(const char *filename, struct
 
 #define get_ksym_size32(addr)	get_ksym_size(addr, (32 * sizeof(uint32_t)))
 
-#define ksu_self_patch_hook(hook_fn, tgt) ({									\
+#define self_patch_hook(hook_fn, tgt) ({									\
 	uintptr_t hook_p = kernel_function_lookup(hook_fn);							\
 	int ret = arm64_branch_patch_trampolined(hook_p, get_ksym_size32(hook_p), hook_p, tgt, false);		\
 	pr_info("self_patch_hook: %s ret: %d \n", #hook_fn, ret);						\
@@ -209,7 +209,7 @@ __overloaded __notail int ksu_do_execve_common_char(const char *filename, struct
 	arm64_b_or_bl_patch(callsite, get_ksym_size32(callsite), symbol_addr, (uintptr_t)hook)
 
 #if 0 /* old impl */
-#define ksu_self_patch_hook(hook_fn, tgt) ({							\
+#define self_patch_hook(hook_fn, tgt) ({							\
 	uintptr_t hook_p = kernel_function_lookup(hook_fn);					\
 	int ret = arm64_b_or_bl_patch(hook_p, get_ksym_size32(hook_p), hook_p, tgt);	\
 	pr_info("patch_hook: %s ret: %d \n", #hook_fn, ret);					\
@@ -279,7 +279,7 @@ not_compatible3:;
 		return -ENOENT;
 
 	// patch our hook handler first
-	ret = ksu_self_patch_hook(ksu_do_faccessat, symbol_addr);
+	ret = self_patch_hook(ksu_do_faccessat, symbol_addr);
 	if (ret)
 		return ret;
 
@@ -299,7 +299,7 @@ unhook_sct:
 	return ret;
 }
 
-static inline int bl_hook_vfs_statx(void)
+static int bl_hook_vfs_statx(void)
 {
 	int ret;
 	uintptr_t target_callsite;
@@ -313,7 +313,7 @@ static inline int bl_hook_vfs_statx(void)
 		return -ENOENT;
 
 	// patch our hook handler first
-	ret = ksu_self_patch_hook(ksu_vfs_statx, symbol_addr);
+	ret = self_patch_hook(ksu_vfs_statx, symbol_addr);
 	if (ret)
 		return ret;
 
@@ -336,7 +336,7 @@ static inline int bl_hook_vfs_statx(void)
 	return ret;
 }
 
-static inline int bl_hook_vfs_fstatat(void)
+static int bl_hook_vfs_fstatat(void)
 {
 	int ret;
 	uintptr_t target_callsite;
@@ -350,7 +350,7 @@ static inline int bl_hook_vfs_fstatat(void)
 		return -ENOENT;
 
 	// patch our hook handler first
-	ret = ksu_self_patch_hook(ksu_vfs_fstatat, symbol_addr);
+	ret = self_patch_hook(ksu_vfs_fstatat, symbol_addr);
 	if (ret)
 		return ret;
 
@@ -378,7 +378,7 @@ static int bl_hook_newfstatat(void)
 	return bl_hook_vfs_fstatat();
 }
 
-static inline int bl_hook_do_execveat_common(void)
+static int bl_hook_do_execveat_common(void)
 {
 	int ret, ret2;
 	uintptr_t symbol_addr;
@@ -394,7 +394,7 @@ static inline int bl_hook_do_execveat_common(void)
 		return -ENOENT;
 
 	// patch our hook handler first
-	ret = ksu_self_patch_hook(ksu_do_execveat_common, symbol_addr);
+	ret = self_patch_hook(ksu_do_execveat_common, symbol_addr);
 	if (ret)
 		return ret;
 
@@ -426,7 +426,7 @@ static inline int bl_hook_do_execveat_common(void)
 }
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)
-static inline int bl_hook_do_execve_file(void)
+static int bl_hook_do_execve_file(void)
 {
 	int ret, ret2;
 	uintptr_t symbol_addr;
@@ -442,7 +442,7 @@ static inline int bl_hook_do_execve_file(void)
 		return -ENOENT;
 
 	// patch our hook handler first
-	ret = ksu_self_patch_hook(ksu_do_execve_file, symbol_addr);
+	ret = self_patch_hook(ksu_do_execve_file, symbol_addr);
 	if (ret)
 		return ret;
 
@@ -485,7 +485,7 @@ static inline int bl_hook_do_execve_file(void)
 	int (*)(DO_EXECVE_TYPE_struct): 1	\
 )
 
-static inline int bl_hook_do_execve_common(void)
+static int bl_hook_do_execve_common(void)
 {
 	int ret;
 	uintptr_t symbol_addr;
@@ -504,9 +504,9 @@ static inline int bl_hook_do_execve_common(void)
 
 	// patch our hook handler first
 	if (!do_execve_common_type)
-		ret = ksu_self_patch_hook(ksu_do_execve_common_char, symbol_addr);
+		ret = self_patch_hook(ksu_do_execve_common_char, symbol_addr);
 	else
-		ret = ksu_self_patch_hook(ksu_do_execve_common_struct, symbol_addr);
+		ret = self_patch_hook(ksu_do_execve_common_struct, symbol_addr);
 	if (ret)
 		return ret;
 
@@ -544,16 +544,15 @@ static int bl_hook_execve(void)
 }
 
 #undef patch_arm64_branches
-#undef ksu_self_patch_hook
+#undef self_patch_hook
 #undef kernel_function_lookup
 #undef syscall_lookup
 #undef get_ksym_size32
 
 static int bl_hack_init_thread(void *data)
 {
-	set_user_nice(current, 19); // low prio
-	while (READ_ONCE(ksu_input_hook))
-		msleep(5000);
+	if (READ_ONCE(ksu_input_hook))
+		return -EAGAIN;
 
 	bool faccessat = !!!bl_hook_faccessat();
 	bool newfstatat = !!!bl_hook_newfstatat();
@@ -562,7 +561,6 @@ static int bl_hack_init_thread(void *data)
 	pr_info("branch_link: done! faccessat: %s newfstatat: %s execve: %s\n", (faccessat) ? "ok" : "fail", (newfstatat) ? "ok" : "fail", (execve) ? "ok" : "fail");
 
 	dotted_kallsyms_destroy_hash_array();
-
 	return 0;
 }
 
@@ -574,12 +572,12 @@ static int ksu_branch_link_patch_init()
 	syscall_table_sucompat_enable();
 
 	/**
-	 *  we move sucompat hook initialization to a kthread
-	 *  due to it falling back to a bruteforce ksym lookup if !kprobes
-	 *  it somewhat takes 0.5 ~ 1s to scan whole kernel _stext to _etext
-	 *  so this better be offloaded
+	 * we move sucompat hook initialization to a kthread
+	 * due to its possibility to fall back to a bruteforce ksym lookup
+	 * it can take 0.5s to scan whole kernel _stext to _etext
+	 * so this better be offloaded
 	 */
-	kthread_run(bl_hack_init_thread, nullptr, "kthread");
+	kworker_poll(bl_hack_init_thread, nullptr, 5000);
 
 	return 0;
 }

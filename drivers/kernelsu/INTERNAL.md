@@ -21,6 +21,14 @@
 - stack safety is disabled
 - redefines str/mem fn's to builtins
 
+### imports
+- arm64_clear_cache, LLVM, Apache License v2.0 with LLVM Exceptions
+  - __builtin___clear_cache won't link on aarch64, so it has to be imported.
+- chibihash64, N-R-K, The Unlicense
+- linux_hashtable, linux_overflow, Linux Kernel, GPL-2.0
+- picoprintf, rom-p, MIT
+  - smallest snprintf implementation.
+
 ### hooking
 - wired up for aarch64 and armeabi, k3.0 ~ mainline (7.2 as of current)
 - prefer syscalls and LSM always
@@ -62,16 +70,18 @@
 ### selinux_hide
 - we have a thin implementation downstream
 - no kallsyms reliance, we hunt file operations instead, we try to keep this if possible.
+- dedicated aarch64 implementation is available, best effort, fallbacks to original if it fails.
 
 ### safe mode
 - same as official 3x VOLUME_UP (fastbootd) or 3x VOLUME_DOWN (safemode)
 - we have a dedicated input handler for this
 - this will be disabled once ksud runs on_post_fs_data / ksu_is_safe_mode
-- if theres no ksud to call it, it will disable itself 30s after init.rc load
+- if theres no ksud to call it, a watchdog will disable it 60s after init.rc load
 - this should be enough allowance time from init.rc to post-fs-data
 
-### kthreads
+### kworkers
 - theres a lot of these on the codebase even for mundane tasks
+- some are for initialization, don't forget scoped_with_init_fs for fs operations.
 - turning off hooks, watchdogs, garbage collection basically
 
 ## 'We need to see the compiler as an enemy' section.
@@ -81,5 +91,6 @@
 - some kernel+compiler combo reads \__attribute\_\_((cold, noinline)) as __init, which evicts our fn. avoid.
 - static_assert on fn ptr (e.g. static_assert(!!&fn);) on clang <14? fails. compiler thinks it has to prove constness, it works like assert(!!\__builtin_constant_p(fn)) NOT assert(__builtin_constant_p(!!fn))
 - static initialization on fn ptr w/ _Generic fails compilation on custom clang 17~20 (e.g. neutron 17), workaround is to declare as nullptr and then init before use. codegen is same.
-
+- C11 __atomic intrinsics will try to link an opportunistic version, which fails to link, -mno-outline-atomics forces it, however, this gets limited to minimum armv8.0 profile, non-LSE.
+- __builtin___clear_cache is unlinkable on clang, theres no flag to force it, we import it instead.
 
