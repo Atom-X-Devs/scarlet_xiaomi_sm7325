@@ -127,16 +127,17 @@ struct usb_hcd {
 #define HCD_FLAG_INTF_AUTHORIZED	7	/* authorize interfaces? */
 #define HCD_FLAG_DEFER_RH_REGISTER	8	/* Defer roothub registration */
 
-	/* The flags can be tested using these macros; they are likely to
-	 * be slightly faster than test_bit().
-	 */
-#define HCD_HW_ACCESSIBLE(hcd)	((hcd)->flags & (1U << HCD_FLAG_HW_ACCESSIBLE))
-#define HCD_POLL_RH(hcd)	((hcd)->flags & (1U << HCD_FLAG_POLL_RH))
-#define HCD_POLL_PENDING(hcd)	((hcd)->flags & (1U << HCD_FLAG_POLL_PENDING))
-#define HCD_WAKEUP_PENDING(hcd)	((hcd)->flags & (1U << HCD_FLAG_WAKEUP_PENDING))
-#define HCD_RH_RUNNING(hcd)	((hcd)->flags & (1U << HCD_FLAG_RH_RUNNING))
-#define HCD_DEAD(hcd)		((hcd)->flags & (1U << HCD_FLAG_DEAD))
-#define HCD_DEFER_RH_REGISTER(hcd) ((hcd)->flags & (1U << HCD_FLAG_DEFER_RH_REGISTER))
+/*
+ * The flags can be tested using these macros; they are likely to
+ * be slightly faster than test_bit(). They are updated atomically.
+ */
+#define HCD_HW_ACCESSIBLE(hcd)	(READ_ONCE((hcd)->flags) & (1U << HCD_FLAG_HW_ACCESSIBLE))
+#define HCD_POLL_RH(hcd)	(READ_ONCE((hcd)->flags) & (1U << HCD_FLAG_POLL_RH))
+#define HCD_POLL_PENDING(hcd)	(READ_ONCE((hcd)->flags) & (1U << HCD_FLAG_POLL_PENDING))
+#define HCD_WAKEUP_PENDING(hcd)	(READ_ONCE((hcd)->flags) & (1U << HCD_FLAG_WAKEUP_PENDING))
+#define HCD_RH_RUNNING(hcd)	(READ_ONCE((hcd)->flags) & (1U << HCD_FLAG_RH_RUNNING))
+#define HCD_DEAD(hcd)		(READ_ONCE((hcd)->flags) & (1U << HCD_FLAG_DEAD))
+#define HCD_DEFER_RH_REGISTER(hcd) (READ_ONCE((hcd)->flags) & (1U << HCD_FLAG_DEFER_RH_REGISTER))
 
 	/*
 	 * Specifies if interfaces are authorized by default
@@ -144,7 +145,7 @@ struct usb_hcd {
 	 * settable through /sys/class/usb_host/X/interface_authorized_default
 	 */
 #define HCD_INTF_AUTHORIZED(hcd) \
-	((hcd)->flags & (1U << HCD_FLAG_INTF_AUTHORIZED))
+	(READ_ONCE((hcd)->flags) & (1U << HCD_FLAG_INTF_AUTHORIZED))
 
 	/*
 	 * Specifies if devices are authorized by default
