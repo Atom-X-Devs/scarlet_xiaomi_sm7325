@@ -3370,6 +3370,7 @@ int f2fs_inplace_write_data(struct f2fs_io_info *fio)
 	int err;
 	struct f2fs_sb_info *sbi = fio->sbi;
 	unsigned int segno;
+	unsigned int type;
 
 	fio->new_blkaddr = fio->old_blkaddr;
 	/* i/o temperature is needed for passing down write hints */
@@ -3377,7 +3378,11 @@ int f2fs_inplace_write_data(struct f2fs_io_info *fio)
 
 	segno = GET_SEGNO(sbi, fio->new_blkaddr);
 
-	if (!IS_DATASEG(get_seg_entry(sbi, segno)->type)) {
+	down_read(&SIT_I(sbi)->sentry_lock);
+	type = get_seg_entry(sbi, segno)->type;
+	up_read(&SIT_I(sbi)->sentry_lock);
+
+	if (!IS_DATASEG(type)) {
 		set_sbi_flag(sbi, SBI_NEED_FSCK);
 		f2fs_warn(sbi, "%s: incorrect segment(%u) type, run fsck to fix.",
 			  __func__, segno);
