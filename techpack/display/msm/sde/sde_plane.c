@@ -1979,7 +1979,7 @@ static void _sde_plane_sspp_atomic_check_mode_changed(struct sde_plane *psde,
 		SDE_DEBUG_PLANE(psde,
 			"enabling/disabling full modeset required\n");
 		pstate->dirty |= SDE_PLANE_DIRTY_ALL;
-	} else if (to_sde_plane_state(old_state)->pending) {
+	} else if (READ_ONCE(old_pstate->pending)) {
 		SDE_DEBUG_PLANE(psde, "still pending\n");
 		pstate->dirty |= SDE_PLANE_DIRTY_ALL;
 	} else if (pstate->multirect_index != old_pstate->multirect_index ||
@@ -2703,7 +2703,7 @@ void sde_plane_flush(struct drm_plane *plane)
 
 	/* flag h/w flush complete */
 	if (plane->state)
-		pstate->pending = false;
+		WRITE_ONCE(pstate->pending, false);
 }
 
 /**
@@ -3297,7 +3297,7 @@ static int sde_plane_sspp_atomic_update(struct drm_plane *plane,
 	/* early out if nothing dirty */
 	if (!pstate->dirty)
 		return 0;
-	pstate->pending = true;
+	WRITE_ONCE(pstate->pending, true);
 
 	_sde_plane_set_qos_ctrl(plane, false, SDE_PLANE_QOS_PANIC_CTRL);
 
@@ -3332,7 +3332,7 @@ static void _sde_plane_atomic_disable(struct drm_plane *plane,
 	SDE_EVT32(DRMID(plane), is_sde_plane_virtual(plane),
 			pstate->multirect_mode);
 
-	pstate->pending = true;
+	WRITE_ONCE(pstate->pending, true);
 
 	if (is_sde_plane_virtual(plane))
 		multirect_index = SDE_SSPP_RECT_1;
@@ -4257,7 +4257,7 @@ sde_plane_duplicate_state(struct drm_plane *plane)
 				"error clearing duplicated input fence\n");
 
 	pstate->dirty = 0x0;
-	pstate->pending = false;
+	WRITE_ONCE(pstate->pending, false);
 
 	__drm_atomic_helper_plane_duplicate_state(plane, &pstate->base);
 
