@@ -88,6 +88,7 @@ void cam_req_mgr_process_workq(struct work_struct *w)
 	int32_t                        i = CRM_TASK_PRIORITY_0;
 	unsigned long                  flags = 0;
 	ktime_t                        curr_time;
+	ktime_t                        scheduled_ts;
 
 	if (!w) {
 		CAM_ERR(CAM_CRM, "NULL task pointer can not schedule");
@@ -96,9 +97,12 @@ void cam_req_mgr_process_workq(struct work_struct *w)
 	workq = (struct cam_req_mgr_core_workq *)
 		container_of(w, struct cam_req_mgr_core_workq, work);
 
+	WORKQ_ACQUIRE_LOCK(workq, flags);
+	scheduled_ts = workq->workq_scheduled_ts;
+	WORKQ_RELEASE_LOCK(workq, flags);
 	cam_common_util_thread_switch_delay_detect(
 		"CRM workq schedule",
-		workq->workq_scheduled_ts,
+		scheduled_ts,
 		CAM_WORKQ_SCHEDULE_TIME_THRESHOLD);
 	curr_time = ktime_get();
 	while (i < CRM_TASK_PRIORITY_MAX) {
