@@ -86,7 +86,6 @@ check_buf:
 	 * 4. check if buf_p still contains buf (acq)
 	 * ref: https://lore.kernel.org/lkml/f63560c3-e1bc-4c66-a72d-307ff386fe77@paulmck-laptop/
 	 */
-	smp_mb(); // __atomic_thread_fence(__ATOMIC_SEQ_CST);
 	if (unlikely(buf != __atomic_load_n(buf_p, __ATOMIC_ACQUIRE)))
 		goto check_buf;
 
