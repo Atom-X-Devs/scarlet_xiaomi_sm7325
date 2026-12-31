@@ -161,7 +161,7 @@ static void hdd_nud_capture_stats(struct hdd_adapter *adapter,
 	case NUD_INCOMPLETE:
 	case NUD_PROBE:
 		adapter->nud_tracking.tx_rx_stats.pre_tx_packets =
-				adapter->stats.tx_packets;
+				atomic_long_read(&adapter->stats.__tx_packets);
 		adapter->nud_tracking.tx_rx_stats.pre_rx_packets =
 				adapter->stats.rx_packets;
 		adapter->nud_tracking.tx_rx_stats.pre_tx_acked =
@@ -169,7 +169,7 @@ static void hdd_nud_capture_stats(struct hdd_adapter *adapter,
 		break;
 	case NUD_FAILED:
 		adapter->nud_tracking.tx_rx_stats.post_tx_packets =
-				adapter->stats.tx_packets;
+				atomic_long_read(&adapter->stats.__tx_packets);
 		adapter->nud_tracking.tx_rx_stats.post_rx_packets =
 				adapter->stats.rx_packets;
 		adapter->nud_tracking.tx_rx_stats.post_tx_acked =

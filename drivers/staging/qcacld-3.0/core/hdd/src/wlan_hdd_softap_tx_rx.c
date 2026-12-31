@@ -681,10 +681,10 @@ static void __hdd_softap_hard_start_xmit(struct sk_buff *skb,
 
 		if (qdf_nbuf_is_tso(skb)) {
 			num_seg = qdf_nbuf_get_tso_num_seg(skb);
-			adapter->stats.tx_packets += num_seg;
+			atomic_long_add(num_seg, &adapter->stats.__tx_packets);
 			sta_info->tx_packets += num_seg;
 		} else {
-			++adapter->stats.tx_packets;
+			atomic_long_inc(&adapter->stats.__tx_packets);
 			sta_info->tx_packets++;
 			hdd_ctx->no_tx_offload_pkt_cnt++;
 		}

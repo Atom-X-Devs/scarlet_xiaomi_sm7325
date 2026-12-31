@@ -10828,8 +10828,9 @@ static void __hdd_bus_bw_work_handler(struct hdd_context *hdd_ctx)
 		if (hdd_ctx->dp_agg_param.tc_based_dyn_gro)
 			hdd_rx_check_qdisc_for_adapter(adapter);
 
-		tx_packets += HDD_BW_GET_DIFF(adapter->stats.tx_packets,
-					      adapter->prev_tx_packets);
+		tx_packets += HDD_BW_GET_DIFF(
+				atomic_long_read(&adapter->stats.__tx_packets),
+				adapter->prev_tx_packets);
 		rx_packets += HDD_BW_GET_DIFF(adapter->stats.rx_packets,
 					      adapter->prev_rx_packets);
 		tx_bytes = HDD_BW_GET_DIFF(adapter->stats.tx_bytes,
@@ -10872,10 +10873,11 @@ static void __hdd_bus_bw_work_handler(struct hdd_context *hdd_ctx)
 						 tx_bytes);
 
 		total_rx += adapter->stats.rx_packets;
-		total_tx += adapter->stats.tx_packets;
+		total_tx += atomic_long_read(&adapter->stats.__tx_packets);
 
 		qdf_spin_lock_bh(&hdd_ctx->bus_bw_lock);
-		adapter->prev_tx_packets = adapter->stats.tx_packets;
+		adapter->prev_tx_packets =
+				atomic_long_read(&adapter->stats.__tx_packets);
 		adapter->prev_rx_packets = adapter->stats.rx_packets;
 		adapter->prev_fwd_tx_packets = fwd_tx_packets;
 		adapter->prev_fwd_rx_packets = fwd_rx_packets;
@@ -10900,7 +10902,8 @@ static void __hdd_bus_bw_work_handler(struct hdd_context *hdd_ctx)
 	hdd_ipa_set_perf_level(hdd_ctx, &tx_packets, &rx_packets,
 			       &ipa_tx_packets, &ipa_rx_packets);
 	if (con_sap_adapter) {
-		con_sap_adapter->stats.tx_packets += ipa_tx_packets;
+		atomic_long_add(ipa_tx_packets,
+				&con_sap_adapter->stats.__tx_packets);
 		con_sap_adapter->stats.rx_packets += ipa_rx_packets;
 	}
 
@@ -16472,7 +16475,8 @@ void hdd_bus_bw_compute_prev_txrx_stats(struct hdd_adapter *adapter)
 		return;
 
 	qdf_spin_lock_bh(&hdd_ctx->bus_bw_lock);
-	adapter->prev_tx_packets = adapter->stats.tx_packets;
+	adapter->prev_tx_packets =
+			atomic_long_read(&adapter->stats.__tx_packets);
 	adapter->prev_rx_packets = adapter->stats.rx_packets;
 	adapter->prev_tx_bytes = adapter->stats.tx_bytes;
 	cdp_get_intra_bss_fwd_pkts_count(cds_get_context(QDF_MODULE_ID_SOC),

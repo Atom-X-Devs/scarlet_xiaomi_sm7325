@@ -1190,9 +1190,10 @@ static void __hdd_hard_start_xmit(struct sk_buff *skb,
 	}
 
 	if (qdf_nbuf_is_tso(skb)) {
-		adapter->stats.tx_packets += qdf_nbuf_get_tso_num_seg(skb);
+		atomic_long_add(qdf_nbuf_get_tso_num_seg(skb),
+				&adapter->stats.__tx_packets);
 	} else {
-		++adapter->stats.tx_packets;
+		atomic_long_inc(&adapter->stats.__tx_packets);
 		hdd_ctx->no_tx_offload_pkt_cnt++;
 	}
 
